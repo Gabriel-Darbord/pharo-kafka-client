@@ -23,6 +23,21 @@ Class {
 	#tag : 'Bytes'
 }
 
+{ #category : 'sizes' }
+KafkaWriter class >> sizeOfVarint: anInteger [
+	"How many bytes #varint: writes."
+
+	| rest size |
+	rest := anInteger < 0
+		        ifTrue: [ -1 - (anInteger * 2) ]
+		        ifFalse: [ anInteger * 2 ].
+	size := 1.
+	[ rest > 127 ] whileTrue: [
+			rest := rest bitShift: -7.
+			size := size + 1 ].
+	^ size
+]
+
 { #category : 'values' }
 KafkaWriter >> array: aCollection do: aBlock [
 	"The block writes one element."

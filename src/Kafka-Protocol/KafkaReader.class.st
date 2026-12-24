@@ -273,7 +273,7 @@ KafkaReader >> string [
 	^ self nullableString ifNil: [ self missing: 'string' ]
 ]
 
-{ #category : 'private' }
+{ #category : 'values' }
 KafkaReader >> stringOfSize: size [
 
 	size = -1 ifTrue: [ ^ nil ].

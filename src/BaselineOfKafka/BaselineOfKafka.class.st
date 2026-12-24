@@ -25,6 +25,7 @@ BaselineOfKafka >> baseline: spec [
 	<baseline>
 	spec for: #common do: [
 			self
+				projects: spec;
 				packages: spec;
 				groups: spec ]
 ]
@@ -34,8 +35,11 @@ BaselineOfKafka >> groups: spec [
 
 	spec
 		group: 'Core' with: #( 'Kafka' );
+		group: 'Zstandard' with: #( 'Core' 'Kafka-Zstandard' );
+		group: 'LZ4' with: #( 'Core' 'Kafka-LZ4' );
 		group: 'Generator' with: #( 'Core' 'Kafka-Generator' );
 		group: 'Tests' with: #( 'Generator' 'Kafka-Checks' 'Kafka-Tests' );
+		group: 'Compression-Tests' with: #( 'Tests' 'Zstandard' 'LZ4' 'Kafka-Compression-Tests' );
 		group: 'default' with: #( 'Core' )
 ]
 
@@ -46,7 +50,19 @@ BaselineOfKafka >> packages: spec [
 		package: 'Kafka-Protocol';
 		package: 'Kafka-Messages' with: [ spec requires: #( 'Kafka-Protocol' ) ];
 		package: 'Kafka' with: [ spec requires: #( 'Kafka-Messages' ) ];
+		package: 'Kafka-Zstandard' with: [ spec requires: #( 'Kafka' 'LibZstd' ) ];
+		package: 'Kafka-LZ4' with: [ spec requires: #( 'Kafka' 'LZ4Tools' ) ];
 		package: 'Kafka-Generator' with: [ spec requires: #( 'Kafka-Messages' ) ];
 		package: 'Kafka-Checks' with: [ spec requires: #( 'Kafka' 'Kafka-Generator' ) ];
-		package: 'Kafka-Tests' with: [ spec requires: #( 'Kafka-Checks' ) ]
+		package: 'Kafka-Tests' with: [ spec requires: #( 'Kafka-Checks' ) ];
+		package: 'Kafka-Compression-Tests' with: [ spec requires: #( 'Kafka-Zstandard' 'Kafka-LZ4' 'Kafka-Tests' ) ]
+]
+
+{ #category : 'baselines' }
+BaselineOfKafka >> projects: spec [
+
+	spec
+		baseline: 'LibZstd'
+		with: [ spec repository: 'github://Gabriel-Darbord/pharo-zstd:8694275a502cd8f2222bea820dc93183b50d9f9b/src' ];
+		baseline: 'LZ4Tools' with: [ spec repository: 'github://svenvc/pharo-lz4-tools:6d87d83ac6b9b649d47e0855e86964eeeb07b306' ]
 ]
