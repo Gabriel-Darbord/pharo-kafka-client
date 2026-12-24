@@ -33,7 +33,7 @@ BaselineOfKafka >> baseline: spec [
 BaselineOfKafka >> groups: spec [
 
 	spec
-		group: 'Core' with: #( 'Kafka-Protocol' 'Kafka-Messages' );
+		group: 'Core' with: #( 'Kafka' );
 		group: 'Generator' with: #( 'Core' 'Kafka-Generator' );
 		group: 'Tests' with: #( 'Generator' 'Kafka-Checks' 'Kafka-Tests' );
 		group: 'default' with: #( 'Core' )
@@ -45,7 +45,8 @@ BaselineOfKafka >> packages: spec [
 	spec
 		package: 'Kafka-Protocol';
 		package: 'Kafka-Messages' with: [ spec requires: #( 'Kafka-Protocol' ) ];
+		package: 'Kafka' with: [ spec requires: #( 'Kafka-Messages' ) ];
 		package: 'Kafka-Generator' with: [ spec requires: #( 'Kafka-Messages' ) ];
-		package: 'Kafka-Checks' with: [ spec requires: #( 'Kafka-Generator' ) ];
+		package: 'Kafka-Checks' with: [ spec requires: #( 'Kafka' 'Kafka-Generator' ) ];
 		package: 'Kafka-Tests' with: [ spec requires: #( 'Kafka-Checks' ) ]
 ]

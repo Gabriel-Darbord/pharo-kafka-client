@@ -18,8 +18,26 @@ Class {
 }
 
 { #category : 'testing' }
-KafkaError >> isRetriable [
-	"Whether the same thing can succeed a little later."
+KafkaError >> isMetadataStale [
+	"Whether the client must first ask again where the partitions are."
 
 	^ false
+]
+
+{ #category : 'testing' }
+KafkaError >> isRetriable [
+	"Whether the same thing can succeed later."
+
+	^ false
+]
+
+{ #category : 'copying' }
+KafkaError >> postCopy [
+	"An error that came in one process is signaled in the processes that wait for it, in each as a copy."
+
+	super postCopy.
+	signaler := nil.
+	signalContext := nil.
+	handlerContext := nil.
+	outerContext := nil
 ]
