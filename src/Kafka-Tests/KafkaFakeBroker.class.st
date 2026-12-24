@@ -57,11 +57,44 @@ KafkaFakeBroker >> allVersions [
 	^ response
 ]
 
+{ #category : 'answering' }
+KafkaFakeBroker >> beCoordinator [
+	"Of every group and transaction."
+
+	self
+		on: KafkaFindCoordinatorRequest
+		do: [ :request |
+				KafkaFindCoordinatorResponse new
+					coordinators: (request coordinatorKeys collect: [ :each |
+									 KafkaFindCoordinatorResponseCoordinator new
+										 key: each;
+										 nodeId: 1;
+										 host: '127.0.0.1';
+										 port: self port;
+										 yourself ]);
+					yourself ]
+]
+
 { #category : 'starting' }
 KafkaFakeBroker >> dropConnections [
 	"As a broker does that goes away. It still takes new ones."
 
 	(guard critical: [ connections copy ]) do: [ :each | each destroy ]
+]
+
+{ #category : 'answering' }
+KafkaFakeBroker >> feature: aString level: anInteger [
+
+	self
+		on: KafkaApiVersionsRequest
+		do: [
+				self allVersions
+					finalizedFeatures: { (KafkaApiVersionsResponseFinalizedFeatureKey new
+							 name: aString;
+							 maxVersionLevel: anInteger;
+							 minVersionLevel: 0;
+							 yourself) };
+					yourself ]
 ]
 
 { #category : 'answering' }

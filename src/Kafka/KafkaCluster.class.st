@@ -205,11 +205,24 @@ KafkaCluster >> isClosed [
 	^ isClosed
 ]
 
+{ #category : 'metadata' }
+KafkaCluster >> isMetadataStale [
+
+	^ isStale or: [ metadata isOlderThan: settings metadataAge ]
+]
+
 { #category : 'private' }
 KafkaCluster >> isUsable: aPromiseOrNil [
 
 	aPromiseOrNil ifNil: [ ^ false ].
 	^ aPromiseOrNil isDone not or: [ aPromiseOrNil isFailed not and: [ aPromiseOrNil value isUsable ] ]
+]
+
+{ #category : 'metadata' }
+KafkaCluster >> knownMetadata [
+	"What I know now, also when it is old. Never waits."
+
+	^ metadata
 ]
 
 { #category : 'metadata' }
@@ -244,7 +257,7 @@ KafkaCluster >> mayCreateTopics: aBoolean [
 KafkaCluster >> metadata [
 	"What I know now. Asks when it is old, or when an error said so."
 
-	(isStale or: [ metadata isOlderThan: settings metadataAge ]) ifTrue: [ self refreshMetadata ].
+	self isMetadataStale ifTrue: [ self refreshMetadata ].
 	^ metadata
 ]
 

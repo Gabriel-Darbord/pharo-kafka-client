@@ -9,23 +9,6 @@ Class {
 	#tag : 'Connections'
 }
 
-{ #category : 'private' }
-KafkaClusterTest >> answerCoordinator [
-
-	broker
-		on: KafkaFindCoordinatorRequest
-		do: [ :request |
-				KafkaFindCoordinatorResponse new
-					coordinators: (request coordinatorKeys collect: [ :each |
-									 KafkaFindCoordinatorResponseCoordinator new
-										 key: each;
-										 nodeId: 1;
-										 host: '127.0.0.1';
-										 port: broker port;
-										 yourself ]);
-					yourself ]
-]
-
 { #category : 'running' }
 KafkaClusterTest >> setUp [
 
@@ -76,11 +59,11 @@ KafkaClusterTest >> testClose [
 	self should: [ cluster topicNamed: 'a' ] raise: KafkaClosed
 ]
 
-{ #category : 'tests - coordinators' }
+{ #category : 'tests' }
 KafkaClusterTest >> testCoordinator [
 
 	| found |
-	self answerCoordinator.
+	broker beCoordinator.
 	found := cluster coordinatorOf: 'readers' type: 0.
 	self assert: found id equals: 1.
 	cluster coordinatorOf: 'readers' type: 0.
@@ -90,13 +73,13 @@ KafkaClusterTest >> testCoordinator [
 	self assert: (broker requestsOf: KafkaFindCoordinatorRequest) size equals: 2
 ]
 
-{ #category : 'tests - coordinators' }
+{ #category : 'tests' }
 KafkaClusterTest >> testCoordinatorThatMoved [
 	"The error is told, and the next attempt looks for the new coordinator."
 
 	| count answer |
 	count := 0.
-	self answerCoordinator.
+	broker beCoordinator.
 	broker
 		on: KafkaConsumerGroupHeartbeatRequest
 		do: [

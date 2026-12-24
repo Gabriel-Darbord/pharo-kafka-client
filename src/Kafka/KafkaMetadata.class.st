@@ -64,6 +64,15 @@ KafkaMetadata >> isOlderThan: aDuration [
 ]
 
 { #category : 'accessing' }
+KafkaMetadata >> leaderOf: index in: aTopicName [
+	"The KafkaBroker, or nil when it is not known."
+
+	| topic |
+	topic := topics at: aTopicName ifAbsent: [ ^ nil ].
+	^ (topic partitions at: index + 1 ifAbsent: [ ^ nil ]) leader ifNotNil: [ :id | brokers at: id ifAbsent: [ nil ] ]
+]
+
+{ #category : 'accessing' }
 KafkaMetadata >> nameOfTopic: aUUID ifAbsent: aBlock [
 
 	^ topics detect: [ :each | each id = aUUID ] ifFound: [ :topic | topic name ] ifNone: aBlock

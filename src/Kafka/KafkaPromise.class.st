@@ -66,7 +66,7 @@ KafkaPromise >> finish: aBlock [
 			blocks := followers.
 			followers := #(  ) ].
 	done signal.
-	blocks do: [ :each | each value: self ]
+	blocks do: [ :each | each cull: self ]
 ]
 
 { #category : 'initialization' }
@@ -136,9 +136,7 @@ KafkaPromise >> valueOrSignal [
 KafkaPromise >> wait [
 	"Answers the value, or signals the error."
 
-	[ isDone ] whileFalse: [
-			done wait.
-			done signal "for the next one that waits" ].
+	self waitUntilDone.
 	^ self valueOrSignal
 ]
 
@@ -150,6 +148,15 @@ KafkaPromise >> wait: aDuration [
 	^ self valueOrSignal
 ]
 
+{ #category : 'waiting' }
+KafkaPromise >> waitUntilDone [
+	"Signals nothing."
+
+	[ isDone ] whileFalse: [
+			done wait.
+			done signal "for the next one that waits" ]
+]
+
 { #category : 'finishing' }
 KafkaPromise >> whenDone: aBlock [
 	"Runs the block with me, at once when I am done already. Else the process that finishes me runs it, so it must be short."
@@ -158,5 +165,5 @@ KafkaPromise >> whenDone: aBlock [
 	lock critical: [
 			isLate := isDone.
 			isLate ifFalse: [ followers := followers copyWith: aBlock ] ].
-	isLate ifTrue: [ aBlock value: self ]
+	isLate ifTrue: [ aBlock cull: self ]
 ]
