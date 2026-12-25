@@ -7,7 +7,7 @@ public final class Main {
 
     public static void main(String[] arguments) throws Exception {
         if (arguments.length == 0) {
-            System.err.println("Which program? errors, messages-make, messages-check, records-make, records-check or partitions-make");
+            System.err.println("Which program? errors, messages-make, messages-check, records-make, records-check, partitions-make or speed");
             System.exit(2);
         }
         String[] rest = Arrays.copyOfRange(arguments, 1, arguments.length);
@@ -18,6 +18,7 @@ public final class Main {
             case "records-make" -> Records.make(rest);
             case "records-check" -> Records.check(rest);
             case "partitions-make" -> Partitions.make(rest);
+            case "speed" -> Speed.run(rest);
             default -> throw new IllegalArgumentException("There is no program " + arguments[0]);
         }
     }

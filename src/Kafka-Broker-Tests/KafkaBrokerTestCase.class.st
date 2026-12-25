@@ -34,7 +34,7 @@ KafkaBrokerTestCase >> administration [
 { #category : 'accessing' }
 KafkaBrokerTestCase >> broker [
 
-	^ KafkaTestBroker current
+	^ self class resources first current
 ]
 
 { #category : 'private' }
@@ -64,11 +64,22 @@ KafkaBrokerTestCase >> defaultTimeLimit [
 
 { #category : 'instance creation' }
 KafkaBrokerTestCase >> newTopic [
+	"With as many copies as there are brokers."
 
 	| name |
 	name := 'test-' , UUID new asString36.
-	self administration createTopic: name partitions: 4.
+	self administration
+		createTopic: name
+		partitions: self numberOfPartitions
+		replicas: self broker brokers
+		settings: Dictionary new.
 	^ name
+]
+
+{ #category : 'accessing' }
+KafkaBrokerTestCase >> numberOfPartitions [
+
+	^ 4
 ]
 
 { #category : 'instance creation' }

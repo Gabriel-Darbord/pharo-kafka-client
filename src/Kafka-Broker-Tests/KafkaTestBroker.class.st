@@ -53,6 +53,13 @@ KafkaTestBroker >> brokers [
 	^ 1
 ]
 
+{ #category : 'accessing' }
+KafkaTestBroker >> innerAddress [
+	"For the tools that run in the container."
+
+	^ 'localhost:9092'
+]
+
 { #category : 'operations' }
 KafkaTestBroker >> linesOf: aString [
 	"The lines that a command writes in the container."
@@ -104,9 +111,16 @@ KafkaTestBroker >> prepareContainer: aContainer [
 KafkaTestBroker >> restart [
 	"Kill the broker without a warning, and wait until it is there again."
 
+	self restartWith: 'KILL'
+]
+
+{ #category : 'operations' }
+KafkaTestBroker >> restartWith: aSignal [
+	"With TERM, the broker tells its clients and closes its files first. Answer when it is there again."
+
 	| starts |
 	starts := self startsIn: self container.
-	self run: 'kill -9 $(cat /tmp/broker.pid)'.
+	self run: ('kill -{1} $(cat /tmp/broker.pid)' format: { aSignal }).
 	self waitUntil: [ (self startsIn: self container) > starts ]
 ]
 

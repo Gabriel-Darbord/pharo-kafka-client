@@ -15,6 +15,9 @@
 # The certificates are made here, for this container only. They are in /tmp/tls.
 #
 # When the broker ends, or is killed, it starts again with the same records.
+#
+# It notices after 10 seconds that a member of a group is gone, and not after 45, and
+# after 2 seconds that a broker was killed, and not after 9. So the checks wait less.
 set -e
 
 echo "Waiting for the ports"
@@ -59,6 +62,12 @@ listener.name.secret.plain.sasl.jaas.config=org.apache.kafka.common.security.pla
 listener.name.secret.scram-sha-256.sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required;
 listener.name.secret.scram-sha-512.sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required;
 listener.name.password.scram-sha-256.connections.max.reauth.ms=2000
+broker.heartbeat.interval.ms=500
+broker.session.timeout.ms=2000
+group.consumer.min.heartbeat.interval.ms=1000
+group.consumer.heartbeat.interval.ms=1000
+group.consumer.min.session.timeout.ms=6000
+group.consumer.session.timeout.ms=10000
 log.dirs=/tmp/kafka-logs
 num.partitions=3
 offsets.topic.num.partitions=5

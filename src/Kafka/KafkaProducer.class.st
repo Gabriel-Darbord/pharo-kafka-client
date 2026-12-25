@@ -195,7 +195,7 @@ KafkaProducer >> flush [
 
 { #category : 'transactions' }
 KafkaProducer >> inTransaction: aBlock [
-	"All the records that the block sends can be read, or none of them. A consumer has to ask for #readCommitted to see it so.
+	"All the records that the block sends can be read, or none of them. A consumer has to say #readsCommitted: true to see it so.
 
 When an error leaves the block, or anything else that leaves it before its end, the transaction is given up. Answers the value of the block."
 

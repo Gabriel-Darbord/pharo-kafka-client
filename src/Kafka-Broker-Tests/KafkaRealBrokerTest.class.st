@@ -96,7 +96,7 @@ KafkaRealBrokerTest >> testRecordsComeBackAsTheyWere [
 			#[ 0 255 ].
 			nil }.
 	self assert: (records collect: [ :each | each offset ] as: Array) equals: #( 0 1 2 ).
-	records do: [ :each | self assert: each keyString = 'k' ].
+	records do: [ :each | self assert: each keyString equals: 'k' ].
 	self assert: (records first headerStringAt: 'from') equals: 'Pharo'
 ]
 
@@ -108,7 +108,7 @@ KafkaRealBrokerTest >> testTopicsAreListedAndDeleted [
 	self assert: (administration topicNamed: topic) partitions size equals: 4.
 	self assert: (administration topics anySatisfy: [ :each | each name = topic ]).
 	administration deleteTopic: topic.
-	administration topics do: [ :each | self deny: each name = topic ]
+	administration topics do: [ :each | self deny: each name equals: topic ]
 ]
 
 { #category : 'tests' }
@@ -122,8 +122,10 @@ KafkaRealBrokerTest >> testTransactionThatIsGivenUpIsNotRead [
 				producer inTransaction: [
 						producer send: 'given up' to: topic key: 'k'.
 						producer flush.
-						self error: 'no' ] ]
-		raise: Error.
+						self error: 'the block fails' ] ]
+		raise: Error
+		whoseDescriptionIncludes: 'the block fails'
+		description: 'The error of the block leaves it'.
 	producer inTransaction: [ producer send: 'kept' to: topic key: 'k' ].
 	consumer := self consumer.
 	consumer readsCommitted: true.

@@ -2,8 +2,14 @@
 I say which packages the client for Apache Kafka has, and what they need.
 
 - Core: the client. It needs nothing but Pharo.
+- Inspector: tabs for topics, groups and records in the inspector of Pharo. The default is Core with these.
+- Zstandard, LZ4: records that are packed with these. Each needs a library.
+- TLS: connections with TLS. It needs OpenSSL.
 - Generator: what writes the classes of the messages. Only who changes them needs it.
 - Tests: the tests that need no broker. They read their data in the clone.
+- Compression-Tests: the tests of Zstandard and LZ4.
+- Broker-Tests: the tests with one real broker, in a container. They need Docker.
+- Broker-Checks: the long checks with real brokers and with other clients.
 
 ```smalltalk
 Metacello new
@@ -43,6 +49,7 @@ BaselineOfKafka >> groups: spec [
 		group: 'Tests' with: #( 'Generator' 'Inspector' 'Kafka-Checks' 'Kafka-Tests' 'Kafka-Inspector-Tests' );
 		group: 'Compression-Tests' with: #( 'Tests' 'Zstandard' 'LZ4' 'Kafka-Compression-Tests' );
 		group: 'Broker-Tests' with: #( 'Tests' 'TLS' 'Kafka-Broker-Tests' );
+		group: 'Broker-Checks' with: #( 'Broker-Tests' 'Zstandard' 'LZ4' 'Kafka-Broker-Checks' );
 		group: 'default' with: #( 'Core' 'Inspector' )
 ]
 
@@ -62,7 +69,8 @@ BaselineOfKafka >> packages: spec [
 		package: 'Kafka-Tests' with: [ spec requires: #( 'Kafka-Checks' ) ];
 		package: 'Kafka-Inspector-Tests' with: [ spec requires: #( 'Kafka-Inspector' 'Kafka-Tests' ) ];
 		package: 'Kafka-Compression-Tests' with: [ spec requires: #( 'Kafka-Zstandard' 'Kafka-LZ4' 'Kafka-Tests' ) ];
-		package: 'Kafka-Broker-Tests' with: [ spec requires: #( 'Kafka-Tests' 'Kafka-TLS' 'Testcontainers' 'Avro' ) ]
+		package: 'Kafka-Broker-Tests' with: [ spec requires: #( 'Kafka-Tests' 'Kafka-TLS' 'Testcontainers' 'Avro' ) ];
+		package: 'Kafka-Broker-Checks' with: [ spec requires: #( 'Kafka-Broker-Tests' 'Kafka-Checks' ) ]
 ]
 
 { #category : 'baselines' }

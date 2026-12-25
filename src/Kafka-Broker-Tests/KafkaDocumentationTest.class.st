@@ -50,7 +50,7 @@ KafkaDocumentationTest >> resultsIn: aFileReference [
 	"Answer an association for each result in the page: what it shows, and what the example gives."
 
 	| code |
-	code := '.' , String cr , (String cr join: (self examplesIn: aFileReference)).
+	code := String streamContents: [ :stream | stream << '.' << String cr << (String cr join: (self examplesIn: aFileReference)) ].
 	code := code copyReplaceAll: 'localhost:9092' with: KafkaTestBroker current address.
 	^ [ self class compiler evaluate: (self scriptFor: code) ]
 		  on: Error
