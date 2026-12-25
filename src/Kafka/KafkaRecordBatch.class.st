@@ -82,12 +82,6 @@ KafkaRecordBatch class >> defaultMaximumUnpackedSize [
 	^ 100 * 1024 * 1024
 ]
 
-{ #category : 'testing' }
-KafkaRecordBatch class >> isWholeBatchIn: aByteArray [
-
-	^ self isWholeBatchNext: (KafkaReader on: aByteArray)
-]
-
 { #category : 'private' }
 KafkaRecordBatch class >> isWholeBatchNext: aReader [
 

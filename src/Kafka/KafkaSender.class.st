@@ -7,9 +7,11 @@ When an answer comes, the process that reads the connection tells me. I decide w
 
 - queues: from the name of a topic to a dictionary, from the number of a partition to its KafkaPartitionQueue;
 - room: signaled when a batch is finished, for those who wait because bufferedSize is too large;
-- flushes: how many calls of #flush wait now. Then no batch waits for more records;
+- waiters: how many of them there are;
+- flushes: how many calls of #flush wait now. While somebody waits for room or for a flush, no batch waits for more records;
 - identity: who I am for the brokers;
 - firstLostError: of the first batch that was lost since the last #flush;
+- transactionError: the first error in the transaction of now. Unlike firstLostError it stays until the next transaction, also when the user has seen it. This transaction can only be given up;
 - hasSent: whether the transaction of now has something that the broker must commit or give up;
 - isAborting: while a transaction is given up, nothing is sent again.
 "
@@ -26,7 +28,9 @@ Class {
 		'firstLostError',
 		'identity',
 		'isAborting',
-		'hasSent'
+		'hasSent',
+		'waiters',
+		'transactionError'
 	],
 	#category : 'Kafka-Producer',
 	#package : 'Kafka',
@@ -62,23 +66,12 @@ KafkaSender >> abortTransaction [
 KafkaSender >> add: aKafkaRecord to: aKafkaTopic [
 	"The key, the value and the headers are bytes. Answers a KafkaDelivery. Waits when there is no room."
 
-	| size delivery isNew |
+	| size |
 	size := self sizeOf: aKafkaRecord.
 	self waitForRoom.
-	guard critical: [
-			| batch |
-			failure ifNotNil: [ failure copy signal ].
-			batch := self openBatchFor: aKafkaRecord in: aKafkaTopic size: size.
-			(isNew := batch isNil) ifTrue: [ batch := self newBatchFor: aKafkaRecord in: aKafkaTopic ].
-			bufferedSize := bufferedSize - batch size.
-			delivery := batch
-				            key: aKafkaRecord key
-				            value: aKafkaRecord value
-				            headers: aKafkaRecord headers
-				            timestamp: aKafkaRecord timestamp.
-			bufferedSize := bufferedSize + batch size ].
-	isNew ifTrue: [ wakeup signal ].
-	^ delivery
+	^ guard critical: [
+			  failure ifNotNil: [ failure copy signal ].
+			  self put: aKafkaRecord in: aKafkaTopic size: size ]
 ]
 
 { #category : 'answers' }
@@ -117,6 +110,7 @@ KafkaSender >> beginTransaction [
 
 	failure ifNotNil: [ failure copy signal ].
 	firstLostError := nil.
+	transactionError := nil.
 	hasSent := false.
 	identity isKnown ifFalse: [ cluster retry: [ identity obtain ] within: producer deliveryTimeout ]
 ]
@@ -133,25 +127,21 @@ KafkaSender >> commitOffsets: aBlock of: groupId [
 	"The block answers the request, a new one for each try. When it fails, the transaction can not be committed."
 
 	hasSent := true.
-	[
-		cluster
-			retry: [
-					| request |
-					request := aBlock value.
-					request
-						transactionalId: identity transactionalId;
-						producerId: identity producerId;
-						producerEpoch: identity epoch.
-					cluster
-						askCoordinatorOf: groupId
-						type: 0
-						request: request
-						errorCode: [ :answer | KafkaConsumedOffsets firstErrorIn: answer ] ]
-			within: producer deliveryTimeout ]
-		on: KafkaError
-		do: [ :error |
-				guard critical: [ firstLostError ifNil: [ firstLostError := error ] ].
-				error pass ]
+	self inTransactionDo: [
+			cluster
+				retry: [
+						| request |
+						request := aBlock value.
+						request
+							transactionalId: identity transactionalId;
+							producerId: identity producerId;
+							producerEpoch: identity epoch.
+						cluster
+							askCoordinatorOf: groupId
+							type: 0
+							request: request
+							errorCode: [ :answer | KafkaConsumedOffsets firstErrorIn: answer ] ]
+				within: producer deliveryTimeout ]
 ]
 
 { #category : 'transactions' }
@@ -213,6 +203,17 @@ KafkaSender >> identity [
 	^ identity
 ]
 
+{ #category : 'transactions' }
+KafkaSender >> inTransactionDo: aBlock [
+	"One step of the transaction. When it fails, the transaction can only be given up, also when the user catches the error."
+
+	^ aBlock
+		  on: Error
+		  do: [ :error |
+				  transactionError ifNil: [ transactionError := error ].
+				  error pass ]
+]
+
 { #category : 'initialization' }
 KafkaSender >> initialize [
 
@@ -220,6 +221,7 @@ KafkaSender >> initialize [
 	partitioner := KafkaPartitioner new.
 	queues := Dictionary new.
 	room := Semaphore new.
+	waiters := 0.
 	bufferedSize := 0.
 	flushes := 0.
 	isAborting := false.
@@ -250,8 +252,9 @@ KafkaSender >> limitInFlight [
 
 { #category : 'private' }
 KafkaSender >> linger [
+	"No batch waits for more records while somebody needs its room or its end."
 
-	^ flushes > 0
+	^ flushes + waiters > 0
 		  ifTrue: [ 0 ]
 		  ifFalse: [ producer linger asMilliSeconds ]
 ]
@@ -259,7 +262,9 @@ KafkaSender >> linger [
 { #category : 'private' }
 KafkaSender >> lose: aKafkaProducerBatch because: aKafkaError [
 
-	guard critical: [ firstLostError ifNil: [ firstLostError := aKafkaError ] ].
+	guard critical: [
+			firstLostError ifNil: [ firstLostError := aKafkaError ].
+			transactionError ifNil: [ transactionError := aKafkaError ] ].
 	aKafkaProducerBatch promise fail: aKafkaError
 ]
 
@@ -294,13 +299,13 @@ KafkaSender >> needsIdentity [
 ]
 
 { #category : 'private' }
-KafkaSender >> newBatchFor: aKafkaRecord in: aKafkaTopic [
+KafkaSender >> newBatchFor: aKafkaPartitionQueue [
 
-	| queue batch |
-	queue := self queueFor: aKafkaRecord in: aKafkaTopic.
-	batch := KafkaProducerBatch topic: aKafkaTopic name partition: queue partition codec: producer codec.
-	queue add: batch.
-	^ batch
+	^ KafkaProducerBatch
+		  topic: aKafkaPartitionQueue topic
+		  partition: aKafkaPartitionQueue partition
+		  codec: producer codec
+		  limit: producer batchSize
 ]
 
 { #category : 'private' }
@@ -333,10 +338,10 @@ KafkaSender >> openBatchFor: aKafkaRecord in: aKafkaTopic size: size [
 
 	| queue batch |
 	queue := self queueFor: aKafkaRecord in: aKafkaTopic.
-	(batch := queue openBatchFor: size limit: producer batchSize) ifNotNil: [ ^ batch ].
+	(batch := queue openBatchFor: size) ifNotNil: [ ^ batch ].
 	(aKafkaRecord key isNil and: [ aKafkaRecord partition isNil and: [ queue hasWork ] ]) ifFalse: [ ^ nil ].
 	partitioner forgetChoiceIn: aKafkaTopic name.
-	^ (self queueFor: aKafkaRecord in: aKafkaTopic) openBatchFor: size limit: producer batchSize
+	^ (self queueFor: aKafkaRecord in: aKafkaTopic) openBatchFor: size
 ]
 
 { #category : 'private' }
@@ -353,6 +358,27 @@ KafkaSender >> partitionFor: keyBytes in: aKafkaTopic [
 KafkaSender >> partitionStates [
 
 	^ queues values flatCollect: [ :each | each values ] as: OrderedCollection
+]
+
+{ #category : 'adding' }
+KafkaSender >> put: aKafkaRecord in: aKafkaTopic size: size [
+	"A new batch goes to its queue with its first record, so a record that can not be written leaves nothing behind."
+
+	| newQueue batch before delivery |
+	batch := self openBatchFor: aKafkaRecord in: aKafkaTopic size: size.
+	before := batch ifNil: [ 0 ] ifNotNil: [ batch size ].
+	batch ifNil: [
+			newQueue := self queueFor: aKafkaRecord in: aKafkaTopic.
+			batch := self newBatchFor: newQueue ].
+	delivery := batch
+		            key: aKafkaRecord key
+		            value: aKafkaRecord value
+		            headers: aKafkaRecord headers
+		            timestamp: aKafkaRecord timestamp.
+	bufferedSize := bufferedSize - before + batch size.
+	newQueue ifNotNil: [ newQueue add: batch ].
+	(newQueue isNotNil or: [ batch isFull ]) ifTrue: [ wakeup signal ].
+	^ delivery
 ]
 
 { #category : 'private' }
@@ -433,6 +459,22 @@ KafkaSender >> send: pairs over: aKafkaConnection [
 ]
 
 { #category : 'sending' }
+KafkaSender >> sendReadyBatches [
+	"Until nothing more can go. Answers the time of the last look."
+
+	| now ready lost |
+	[
+		self needsIdentity ifTrue: [ self obtainIdentity ].
+		now := Time millisecondClockValue.
+		lost := OrderedCollection new.
+		ready := guard critical: [ self takeReadyBatchesAt: now losing: lost ].
+		ready isEmpty and: [ lost isEmpty ] ] whileFalse: [
+			lost do: [ :each | self lose: each because: each lastError ].
+			ready keysAndValuesDo: [ :connection :pairs | self send: pairs over: connection ] ].
+	^ now
+]
+
+{ #category : 'sending' }
 KafkaSender >> sendRequestFor: pairs over: aKafkaConnection [
 
 	| request promise |
@@ -464,6 +506,13 @@ KafkaSender >> signalLostError [
 			error := firstLostError.
 			firstLostError := nil ].
 	error ifNotNil: [ error copy signal ]
+]
+
+{ #category : 'transactions' }
+KafkaSender >> signalTransactionError [
+	"Something of the transaction is lost, so the rest must not be seen alone."
+
+	transactionError ifNotNil: [ transactionError copy signal ]
 ]
 
 { #category : 'private' }
@@ -502,6 +551,20 @@ KafkaSender >> take: aKafkaPromise for: aKafkaProducerBatch of: aKafkaPartitionQ
 	^ true
 ]
 
+{ #category : 'sending' }
+KafkaSender >> take: aKafkaProducerBatch of: aKafkaPartitionQueue [
+	"Answers whether it can be sent. When its records can not be packed, only this batch is lost."
+
+	(KafkaError errorIn: [ aKafkaProducerBatch prepare ] saying: 'The records can not be packed') ifNotNil: [ :error |
+			aKafkaProducerBatch lastError: error.
+			self finish: aKafkaProducerBatch of: aKafkaPartitionQueue.
+			^ false ].
+	(producer isIdempotent and: [ aKafkaPartitionQueue isNumbered not ]) ifTrue: [ self number: aKafkaPartitionQueue ].
+	aKafkaPartitionQueue take: aKafkaProducerBatch transactional: identity isTransactional.
+	hasSent := true.
+	^ true
+]
+
 { #category : 'answers' }
 KafkaSender >> take: aKafkaPromise of: aProduceRequest for: pairs [
 	"In the process that reads the connection. The promises are kept outside of the guard."
@@ -523,8 +586,8 @@ KafkaSender >> take: aKafkaPromise of: aProduceRequest for: pairs [
 ]
 
 { #category : 'private' }
-KafkaSender >> takeReadyBatchesAt: now [
-	"At most one batch for each partition. Answers a dictionary, from a connection to associations of a queue and its batch."
+KafkaSender >> takeReadyBatchesAt: now losing: lost [
+	"At most one batch for each partition. Answers a dictionary, from a connection to associations of a queue and its batch. Those that can not be sent are added to the lost ones."
 
 	| ready |
 	ready := OrderedDictionary new.
@@ -533,40 +596,44 @@ KafkaSender >> takeReadyBatchesAt: now [
 			queue needsNewEpoch ifTrue: [ self beginAgain: queue ].
 			(queue readyBatchAt: now linger: self linger limit: self limitInFlight) ifNotNil: [ :batch |
 					(self connectionFor: queue) ifNotNil: [ :connection |
-							(producer isIdempotent and: [ queue isNumbered not ]) ifTrue: [ self number: queue ].
-							queue take: batch transactional: identity isTransactional.
-							hasSent := true.
-							(ready at: connection ifAbsentPut: [ OrderedCollection new ]) add: queue -> batch ] ] ].
+							(self take: batch of: queue)
+								ifTrue: [ (ready at: connection ifAbsentPut: [ OrderedCollection new ]) add: queue -> batch ]
+								ifFalse: [ lost add: batch ] ] ] ].
 	^ ready
 ]
 
 { #category : 'adding' }
 KafkaSender >> waitForRoom [
 
-	| end |
 	bufferedSize < producer bufferSize ifTrue: [ ^ self ].
-	end := Time millisecondClockValue + producer deliveryTimeout asMilliSeconds.
+	guard critical: [ waiters := waiters + 1 ].
+	[
+		wakeup signal.
+		self waitForRoomWithin: producer deliveryTimeout ] ensure: [ guard critical: [ waiters := waiters - 1 ] ]
+]
+
+{ #category : 'adding' }
+KafkaSender >> waitForRoomWithin: aDuration [
+
+	| end |
+	end := Time millisecondClockValue + aDuration asMilliSeconds.
 	[ bufferedSize < producer bufferSize or: [ failure isNotNil ] ] whileFalse: [
 			Time millisecondClockValue > end ifTrue: [
 					KafkaTimeout signal: ('{1} bytes of records wait for their confirmation, and there was no room for more for {2}' format: {
 								 bufferedSize.
-								 producer deliveryTimeout humanReadablePrintString }) ].
+								 aDuration humanReadablePrintString }) ].
 			room waitTimeoutMilliseconds: 100 ]
 ]
 
 { #category : 'running' }
 KafkaSender >> work [
-	"A batch that is full or old enough, and all of them while somebody flushes."
+	"A batch that is full or old enough, and all of them while somebody waits for a flush or for room."
 
-	| now ready |
+	| now |
 	self loseOldBatches.
 	(guard critical: [ self partitionStates anySatisfy: [ :each | each hasWork ] ]) ifFalse: [ ^ nil ].
 	self lookAtConnections.
-	[
-		self needsIdentity ifTrue: [ self obtainIdentity ].
-		now := Time millisecondClockValue.
-		ready := guard critical: [ self takeReadyBatchesAt: now ].
-		ready isEmpty ] whileFalse: [ ready keysAndValuesDo: [ :connection :pairs | self send: pairs over: connection ] ].
+	now := self sendReadyBatches.
 	^ guard critical: [
 			  self
 				  millisecondsUntil:

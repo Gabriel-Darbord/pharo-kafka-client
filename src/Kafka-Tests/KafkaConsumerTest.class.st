@@ -212,6 +212,34 @@ KafkaConsumerTest >> testLeaderHasMoved [
 	self assert: (broker requestsOf: KafkaMetadataRequest) size > before
 ]
 
+{ #category : 'tests - failures' }
+KafkaConsumerTest >> testLengthThatIsTooLong [
+	"2 GB, or only a few bytes more than there are. The consumer reads two partitions, and hears of it all the same."
+
+	#( 16r7FFFFFFF 200 ) withIndexDo: [ :length :index |
+			| bytes name |
+			name := 'fruits'.
+			topics add: #( 'pear' ) to: name at: index - 1.
+			bytes := (KafkaRecordBatchWriter new
+				          key: nil
+				          value: #[ 1 2 3 ]
+				          headers: #(  )
+				          timestamp: 0;
+				          finish;
+				          yourself) bytes.
+			bytes
+				replaceFrom: 9
+				to: 12
+				with: (KafkaWriter new
+						 int32: length;
+						 contents)
+				startingAt: 1.
+			topics addBytes: bytes to: name at: index - 1.
+			self assert: (consumer nextWithin: 5 seconds) valueString equals: 'pear'.
+			self should: [ consumer nextWithin: 5 seconds ] raise: KafkaDamagedData.
+			consumer seek: 2 partition: index - 1 of: name ]
+]
+
 { #category : 'tests' }
 KafkaConsumerTest >> testNothingInThisTime [
 

@@ -59,13 +59,12 @@ KafkaFetcher >> answersIn: aKafkaPromise [
 
 { #category : 'answers' }
 KafkaFetcher >> batchesIn: aPartitionData for: aKafkaConsumerPartition [
-	"The broker cuts its answer at a size. The first partition of an answer gets a whole batch in any case, and another one may get less. It comes first the next time, because it waits the longest.
+	"The broker cuts its answer at a size, and may cut the last batch of a partition. It never cuts the first one: it sends that whole, or nothing for this partition. The partition then comes first the next time, because it waits the longest. So a first batch that is not whole is damaged.
 
 The batches before a damaged one are good. The next answer begins with the damaged one, and then it is an error."
 
 	| batches |
 	batches := OrderedCollection new.
-	((KafkaRecordBatch isWholeBatchIn: aPartitionData records) not and: [ partitions size > 1 ]) ifTrue: [ ^ batches ].
 	[
 		KafkaRecordBatch
 			allIn: aPartitionData records

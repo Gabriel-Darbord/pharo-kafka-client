@@ -17,6 +17,21 @@ Class {
 	#tag : 'Errors'
 }
 
+{ #category : 'handling' }
+KafkaError class >> errorIn: aBlock saying: aString [
+	"Runs the block, and answers its error, or nil when there is none. An error that is not mine becomes one, with this text before its own.
+
+The block has ended when I answer, so a lock that it held is free again. A handler would run while the lock is still taken, and wait for ever if it needs the same one."
+
+	[
+		aBlock
+			on: self
+			do: [ :error | ^ error ] ]
+		on: Error
+		do: [ :error | ^ self new messageText: aString , ': ' , error description ].
+	^ nil
+]
+
 { #category : 'testing' }
 KafkaError >> isMemberLost [
 

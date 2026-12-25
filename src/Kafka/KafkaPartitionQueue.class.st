@@ -64,6 +64,13 @@ KafkaPartitionQueue >> forgetNumbers [
 	needsNewEpoch := false
 ]
 
+{ #category : 'private' }
+KafkaPartitionQueue >> hasFullBatch [
+	"Whether the first one that waits gets no more records. One behind it says so too."
+
+	^ waiting size > 1 or: [ waiting first isFull ]
+]
+
 { #category : 'testing' }
 KafkaPartitionQueue >> hasWork [
 	"Whether there is something to send, now or later."
@@ -123,6 +130,7 @@ KafkaPartitionQueue >> nextTimeWithLinger: milliseconds limit: count [
 	(needsNewEpoch or: [ self hasWork not ]) ifTrue: [ ^ nil ].
 	retrying ifNotEmpty: [ ^ retryTime ].
 	(self isFullWith: count) ifTrue: [ ^ nil ].
+	self hasFullBatch ifTrue: [ ^ retryTime ].
 	^ retryTime max: waiting first startTime + milliseconds
 ]
 
@@ -144,13 +152,13 @@ KafkaPartitionQueue >> number: aKafkaProducerBatch transactional: aBoolean [
 ]
 
 { #category : 'adding' }
-KafkaPartitionQueue >> openBatchFor: recordSize limit: batchSize [
+KafkaPartitionQueue >> openBatchFor: recordSize [
 	"The batch that still has room for so many bytes, or nil."
 
 	| last |
 	waiting ifEmpty: [ ^ nil ].
 	last := waiting last.
-	^ last size + recordSize <= batchSize ifTrue: [ last ]
+	^ (last hasRoomFor: recordSize) ifTrue: [ last ]
 ]
 
 { #category : 'printing' }
@@ -177,7 +185,7 @@ KafkaPartitionQueue >> readyBatchAt: now linger: milliseconds limit: count [
 			^ (inFlight allSatisfy: [ :each | first precedes: each ]) ifTrue: [ first ] ].
 	(waiting isEmpty or: [ self isFullWith: count ]) ifTrue: [ ^ nil ].
 	first := waiting first.
-	^ (waiting size > 1 or: [ now - first startTime >= milliseconds ]) ifTrue: [ first ]
+	^ (self hasFullBatch or: [ now - first startTime >= milliseconds ]) ifTrue: [ first ]
 ]
 
 { #category : 'answers' }
@@ -216,11 +224,10 @@ KafkaPartitionQueue >> startWithProducerId: anInteger epoch: anotherInteger tran
 
 { #category : 'sending' }
 KafkaPartitionQueue >> take: aKafkaProducerBatch transactional: aBoolean [
-	"It goes on its way. It gets its number the first time, and keeps it."
+	"It is prepared, and goes on its way. It gets its number the first time, and keeps it."
 
 	retrying remove: aKafkaProducerBatch ifAbsent: [ waiting remove: aKafkaProducerBatch ].
 	inFlight addLast: aKafkaProducerBatch.
-	aKafkaProducerBatch prepare.
 	(self isNumbered and: [ aKafkaProducerBatch sequence isNil ]) ifTrue: [ self number: aKafkaProducerBatch transactional: aBoolean ]
 ]
 

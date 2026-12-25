@@ -165,12 +165,8 @@ KafkaLeaderClient >> role [
 KafkaLeaderClient >> run [
 	"A failure of this method would leave all the others waiting, so it is told to them."
 
-	[
-		[ [ failure isNil ] whileTrue: [ self sleepFor: self work ] ]
-			on: KafkaError
-			do: [ :error | self stopBecause: error ] ]
-		on: Error
-		do: [ :error | self stopBecause: (KafkaError new messageText: 'The client has failed: ' , error description) ]
+	(KafkaError errorIn: [ [ failure isNil ] whileTrue: [ self sleepFor: self work ] ] saying: 'The client has failed') ifNotNil: [
+		:error | self stopBecause: error ]
 ]
 
 { #category : 'running' }

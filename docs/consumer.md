@@ -95,9 +95,20 @@ and neither has `commitsAlone: false`.
 
 ## When partitions come and go
 
-`whenAssigned:` and `whenRevoked:` take a block each. It gets the partitions, as associations
-from the topic to the number. The second one runs before the partitions are given away, so
-there is time to write down what belongs to them.
+`whenAssigned:` and `whenRevoked:` take a block each. It gets the partitions, as
+`KafkaConsumerPartition` objects, which know their `topic` and their number, `partition`. The
+second one runs before the partitions are given away, so there is time to write down what
+belongs to them.
+
+```smalltalk
+numbers := Set new.
+watcher := KafkaConsumer on: 'localhost:9092' group: 'watchers' topics: #( 'news' ).
+watcher whenAssigned: [ :partitions | partitions do: [ :each | numbers add: each partition ] ].
+watcher whenRevoked: [ :partitions | partitions do: [ :each | numbers remove: each partition ] ].
+watcher next.
+numbers sorted "=> #(0 1)"
+watcher close.
+```
 
 ## Which protocol of groups
 

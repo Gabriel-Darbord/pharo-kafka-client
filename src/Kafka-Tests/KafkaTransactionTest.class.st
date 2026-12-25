@@ -176,6 +176,28 @@ KafkaTransactionTest >> testLostRecordAborts [
 ]
 
 { #category : 'tests' }
+KafkaTransactionTest >> testLostRecordThatTheBlockCatchesAborts [
+	"The block has seen the error, and still the other records can not be read alone."
+
+	log refuse: [ :batch | (batch records anySatisfy: [ :each | each valueString = 'pear' ]) ifTrue: [ 10 ] ].
+	self
+		should: [
+				producer inTransaction: [
+						producer send: 'apple' to: 'fruits'.
+						producer flush.
+						producer send: 'pear' to: 'fruits'.
+						[ producer flush ]
+							on: KafkaError
+							do: [ "The block goes on" ] ] ]
+		raise: KafkaServerError
+		whoseDescriptionIncludes: 'MESSAGE_TOO_LARGE'
+		description: 'The error of the record'.
+	self assert: ends asArray equals: #( false ).
+	producer inTransaction: [ producer send: 'plum' to: 'fruits' ].
+	self assert: ends asArray equals: #( false true )
+]
+
+{ #category : 'tests' }
 KafkaTransactionTest >> testOldCluster [
 
 	broker feature: 'transaction.version' level: 1.
@@ -186,6 +208,21 @@ KafkaTransactionTest >> testOldCluster [
 KafkaTransactionTest >> testOutsideOfATransaction [
 
 	self should: [ producer send: 'pear' to: 'fruits' ] raise: KafkaError
+]
+
+{ #category : 'tests' }
+KafkaTransactionTest >> testRefusedRecordThatTheBlockCatchesAborts [
+	"This one is refused before it is sent."
+
+	self
+		should: [
+				producer inTransaction: [
+						producer send: 'apple' to: 'fruits'.
+						[ producer send: 'pear' to: 'vegetables' ]
+							on: KafkaError
+							do: [ "The block goes on" ] ] ]
+		raise: KafkaError.
+	self assert: ends asArray equals: #( false )
 ]
 
 { #category : 'tests' }

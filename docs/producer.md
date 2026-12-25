@@ -90,7 +90,7 @@ Set these before the first record:
 | --- | --- | --- |
 | `linger:` | 5 milliseconds | how long a batch waits for more records |
 | `batchSize:` | 16 KB | a batch of this size goes at once |
-| `bufferSize:` | 32 MB | when so much waits for an answer, `send` waits |
+| `bufferSize:` | 32 MB | when so much waits for an answer, `send` waits, and all batches go at once |
 | `deliveryTimeout:` | 2 minutes | after this time a record has failed |
 | `compression:` | `#none` | `#gzip`, `#zstd` or `#lz4` |
 
@@ -110,8 +110,10 @@ bank inTransaction: [
 ```
 
 When the block ends, the transaction is committed. When an error or a `return` leaves the
-block, it is given up. Only consumers with `readsCommitted: true` leave out what was given up.
-The others read it.
+block, it is given up. It is given up too when one of its records is lost, also when the block
+catches the error. `inTransaction:` then signals that error at the end.
+
+Only consumers with `readsCommitted: true` leave out what was given up. The others read it.
 
 The `transactionalId:` is a name that stays the same when the program starts again, and that
 no other producer has at the same time. When a second one starts with the same name, the first

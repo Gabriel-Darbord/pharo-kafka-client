@@ -3,6 +3,7 @@ I am a batch of records on its way to one partition.
 
 My promise gets the offset of my first record when the broker has confirmed me, or the error when it never will. Each KafkaDelivery knows me and the place of its record in me.
 
+- limit: how many bytes I take. Only a record that is larger than this, and that is alone in me, makes me larger;
 - sequence: the number of my first record in the partition, nil before I was sent for the first time. When I am sent again I keep it, so the broker sees that it has me already;
 - attempts: how often I was sent;
 - lastError: why the last attempt failed.
@@ -19,7 +20,8 @@ Class {
 		'attempts',
 		'sequence',
 		'lastError',
-		'size'
+		'size',
+		'limit'
 	],
 	#category : 'Kafka-Producer',
 	#package : 'Kafka',
@@ -27,10 +29,13 @@ Class {
 }
 
 { #category : 'instance creation' }
-KafkaProducerBatch class >> topic: aString partition: index codec: aKafkaCodec [
+KafkaProducerBatch class >> topic: aString partition: index codec: aKafkaCodec limit: anInteger [
 
 	^ self new
-		  setTopic: aString partition: index codec: aKafkaCodec;
+		  setTopic: aString
+		  partition: index
+		  codec: aKafkaCodec
+		  limit: anInteger;
 		  yourself
 ]
 
@@ -52,6 +57,12 @@ KafkaProducerBatch >> count [
 	^ writer count
 ]
 
+{ #category : 'testing' }
+KafkaProducerBatch >> hasRoomFor: recordSize [
+
+	^ self size + recordSize <= limit
+]
+
 { #category : 'initialization' }
 KafkaProducerBatch >> initialize [
 
@@ -60,6 +71,13 @@ KafkaProducerBatch >> initialize [
 	promise := KafkaPromise new.
 	startTime := Time millisecondClockValue.
 	attempts := 0
+]
+
+{ #category : 'testing' }
+KafkaProducerBatch >> isFull [
+	"No other record can come, so there is nothing to wait for."
+
+	^ self size >= limit
 ]
 
 { #category : 'adding' }
@@ -146,11 +164,12 @@ KafkaProducerBatch >> sequence [
 ]
 
 { #category : 'initialization' }
-KafkaProducerBatch >> setTopic: aString partition: index codec: aKafkaCodec [
+KafkaProducerBatch >> setTopic: aString partition: index codec: aKafkaCodec limit: anInteger [
 
 	topic := aString.
 	partition := index.
-	writer codec: aKafkaCodec
+	writer codec: aKafkaCodec.
+	limit := anInteger
 ]
 
 { #category : 'accessing' }

@@ -132,3 +132,28 @@ KafkaRealBrokerTest >> testTransactionThatIsGivenUpIsNotRead [
 	self assert: (consumer upToEnd collect: [ :each | each valueString ] as: Array) equals: #( 'kept' ).
 	self assert: (self consumer upToEnd collect: [ :each | each valueString ] as: Array) equals: #( 'given up' 'kept' )
 ]
+
+{ #category : 'tests' }
+KafkaRealBrokerTest >> testTransactionWithALostRecordIsNotRead [
+	"The broker refuses a record of 2 MB. The block catches the error, and still the other record can not be read alone."
+
+	| producer consumer |
+	producer := self producer.
+	producer transactionalId: topic.
+	self
+		should: [
+				producer inTransaction: [
+						producer send: 'minus 10' to: topic key: 'k'.
+						producer flush.
+						producer send: (ByteArray new: 2 * 1024 * 1024) to: topic key: 'k'.
+						[ producer flush ]
+							on: KafkaError
+							do: [ "The block goes on" ] ] ]
+		raise: KafkaServerError
+		whoseDescriptionIncludes: 'MESSAGE_TOO_LARGE'
+		description: 'The error of the record'.
+	producer inTransaction: [ producer send: 'kept' to: topic key: 'k' ].
+	consumer := self consumer.
+	consumer readsCommitted: true.
+	self assert: (consumer upToEnd collect: [ :each | each valueString ] as: Array) equals: #( 'kept' )
+]

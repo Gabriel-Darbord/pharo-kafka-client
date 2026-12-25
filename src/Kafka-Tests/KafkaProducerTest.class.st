@@ -124,6 +124,30 @@ KafkaProducerTest >> testClose [
 ]
 
 { #category : 'tests' }
+KafkaProducerTest >> testCodecThatFails [
+	"Only the batch is lost, and nobody waits for ever."
+
+	| isBroken lost |
+	isBroken := true.
+	producer instVarNamed: #codec put: (KafkaFailingCodec new
+			 failWhen: [ isBroken ];
+			 yourself).
+	lost := producer send: 'pear' to: 'fruits' key: 'k'.
+	{
+		[ lost wait: 5 seconds ].
+		[ producer flush ] } do: [ :each |
+			self
+				should: each
+				raise: KafkaError
+				whoseDescriptionIncludes: 'the library is not there'
+				description: 'The error of the codec' ].
+	isBroken := false.
+	(producer send: 'apple' to: 'fruits' key: 'k') wait: 5 seconds.
+	self assert: (log valuesOf: 'fruits' at: self partition) equals: #( 'apple' ).
+	self assert: producer sender bufferedSize equals: 0
+]
+
+{ #category : 'tests' }
 KafkaProducerTest >> testCompression [
 
 	producer compression: #gzip.
@@ -146,6 +170,22 @@ KafkaProducerTest >> testEncoders [
 ]
 
 { #category : 'tests' }
+KafkaProducerTest >> testFailureStopsTheProducer [
+	"An error that nobody expects reaches all who wait, and the lock is free."
+
+	| delivery |
+	producer linger: 1 hour.
+	delivery := producer send: 'pear' to: 'fruits' key: 'k'.
+	producer linger: nil.
+	self
+		should: [ delivery wait: 5 seconds ]
+		raise: KafkaError
+		whoseDescriptionIncludes: 'The client has failed'
+		description: 'Those who wait are told'.
+	self should: [ producer send: 'apple' to: 'fruits' key: 'k' ] raise: KafkaError
+]
+
+{ #category : 'tests' }
 KafkaProducerTest >> testFlush [
 
 	| deliveries |
@@ -155,6 +195,16 @@ KafkaProducerTest >> testFlush [
 	deliveries do: [ :each | self assert: each isDone ].
 	self assert: (deliveries collect: [ :each | each offset ]) equals: (0 to: 99) asArray.
 	self assertOnce: 100
+]
+
+{ #category : 'tests' }
+KafkaProducerTest >> testFullBatchGoesAtOnce [
+	"Also when no other one comes behind it."
+
+	producer
+		linger: 1 hour;
+		batchSize: 1000.
+	(producer send: (String new: 5000 withAll: $a) to: 'fruits' key: 'k') wait: 5 seconds
 ]
 
 { #category : 'tests' }
@@ -233,6 +283,20 @@ KafkaProducerTest >> testNoAcks [
 ]
 
 { #category : 'tests' }
+KafkaProducerTest >> testNoRoomDoesNotWaitForTheLinger [
+	"Nothing is on its way, so the records that wait have to go."
+
+	| sent |
+	producer
+		linger: 1 hour;
+		bufferSize: 1000;
+		deliveryTimeout: 5 seconds.
+	sent := (1 to: 3) collect: [ :each | producer send: (String new: 1000 withAll: $a) to: 'fruits' key: 'k' ].
+	self assert: sent second isDone.
+	self deny: sent third isDone
+]
+
+{ #category : 'tests' }
 KafkaProducerTest >> testRefusedAndLost [
 	"Both, by chance, with small batches and several of them on their way."
 
@@ -259,6 +323,21 @@ KafkaProducerTest >> testRefusedBatchIsSentAgain [
 	producer flush.
 	self assertOnce: 200.
 	self assert: (broker requestsOf: KafkaMetadataRequest) size > 1
+]
+
+{ #category : 'tests' }
+KafkaProducerTest >> testRoomIsFreeAgain [
+	"What the batches took is given back, no more and no less."
+
+	producer
+		linger: 0 milliSeconds;
+		batchSize: 200.
+	self send: 100.
+	producer flush.
+	self assert: producer sender bufferedSize equals: 0.
+	producer linger: 1 hour.
+	producer send: 'pear' to: 'fruits' key: 'k'.
+	self assert: producer sender bufferedSize > 0
 ]
 
 { #category : 'tests' }
@@ -329,18 +408,18 @@ KafkaProducerTest >> testUnknownPartition [
 { #category : 'tests' }
 KafkaProducerTest >> testWaitsForRoom [
 
-	| process isSent |
+	| process isSent isHeld |
 	isSent := false.
-	producer
-		bufferSize: 1000;
-		linger: 1 hour.
+	isHeld := true.
+	log refuse: [ isHeld ifTrue: [ 7 ] ].
+	producer bufferSize: 1000.
 	producer send: (String new: 1000) to: 'fruits' key: 'k'.
 	process := [
 		           producer send: 'pear' to: 'fruits' key: 'k'.
 		           isSent := true ] fork.
-	50 milliSeconds wait.
+	100 milliSeconds wait.
 	self deny: isSent.
-	producer flush.
+	isHeld := false.
 	self assert: [ isSent ] becomesTrueWithin: 5 seconds.
 	process terminate
 ]
@@ -357,4 +436,42 @@ KafkaProducerTest >> testWhenDone [
 KafkaProducerTest >> testWrongAcks [
 
 	self should: [ producer acks: 2 ] raise: KafkaNotSupported
+]
+
+{ #category : 'tests' }
+KafkaProducerTest >> testWrongHeader [
+	"Its key is no string. The record is refused, and no empty batch is left behind."
+
+	self
+		should: [
+				producer sendRecord: ((KafkaRecord to: 'fruits' value: 'pear')
+						 partition: 0;
+						 headers: { (#[ 1 ] -> 'red') };
+						 yourself) ]
+		raise: MessageNotUnderstood.
+	producer flush.
+	self assertEmpty: (broker requestsOf: KafkaProduceRequest)
+]
+
+{ #category : 'tests' }
+KafkaProducerTest >> testWrongTimestamp [
+	"It is refused at once, and leaves nothing behind."
+
+	{
+		(2 raisedTo: 70).
+		-1.
+		1.5.
+		'now' } do: [ :each |
+			self
+				should: [
+						producer sendRecord: ((KafkaRecord to: 'fruits' value: 'pear')
+								 timestamp: each;
+								 yourself) ]
+				raise: KafkaUnwritableValue ].
+	producer sendRecord: ((KafkaRecord to: 'fruits' value: 'apple')
+			 partition: 0;
+			 timestamp: (2 raisedTo: 63) - 1;
+			 yourself).
+	producer flush.
+	self assert: (log valuesOf: 'fruits' at: 0) equals: #( 'apple' )
 ]

@@ -161,6 +161,15 @@ KafkaProducer >> compression: aSymbol [
 	codec := KafkaCodec named: aSymbol
 ]
 
+{ #category : 'private' }
+KafkaProducer >> deliver: aKafkaRecord [
+
+	| topic |
+	topic := self topicNamed: aKafkaRecord topic.
+	aKafkaRecord partition ifNotNil: [ :index | topic partitionAt: index ].
+	^ self sender add: (self encode: aKafkaRecord) to: topic
+]
+
 { #category : 'accessing' }
 KafkaProducer >> deliveryTimeout [
 
@@ -181,7 +190,7 @@ KafkaProducer >> encode: aKafkaRecord [
 		  key: (keyEncoder value: aKafkaRecord key) asKafkaBytes;
 		  value: (valueEncoder value: aKafkaRecord value) asKafkaBytes;
 		  headers: (aKafkaRecord headers collect: [ :each | each key -> each value asKafkaBytes ]);
-		  timestamp: (aKafkaRecord timestamp ifNil: [ KafkaRecord now ]);
+		  timestamp: (self timestampOf: aKafkaRecord);
 		  partition: aKafkaRecord partition;
 		  yourself
 ]
@@ -197,7 +206,7 @@ KafkaProducer >> flush [
 KafkaProducer >> inTransaction: aBlock [
 	"All the records that the block sends can be read, or none of them. A consumer has to say #readsCommitted: true to see it so.
 
-When an error leaves the block, or anything else that leaves it before its end, the transaction is given up. Answers the value of the block."
+When an error leaves the block, or anything else that leaves it before its end, the transaction is given up. When a record is lost, it is given up too, and I signal the error, also when the block has caught it already. Answers the value of the block."
 
 	transactionalId ifNil: [ KafkaError signal: 'A producer needs a transactionalId for transactions' ].
 	^ transacting critical: [
@@ -208,7 +217,9 @@ When an error leaves the block, or anything else that leaves it before its end, 
 			  [
 				  [
 					  result := aBlock value.
-					  self sender flush ] ifCurtailed: [ self sender abortTransaction ].
+					  self sender
+						  flush;
+						  signalTransactionError ] ifCurtailed: [ self sender abortTransaction ].
 				  self sender commitTransaction ] ensure: [ isTransacting := false ].
 			  result ]
 ]
@@ -310,12 +321,9 @@ KafkaProducer >> send: anObject to: aTopicName key: anotherObject [
 KafkaProducer >> sendRecord: aKafkaRecord [
 	"Answers a KafkaDelivery. The record may have headers, a time, and a partition of its own."
 
-	| topic |
-	(transactionalId isNotNil and: [ isTransacting not ]) ifTrue: [
-		KafkaError signal: 'A producer with a transactionalId sends in #inTransaction: only' ].
-	topic := self topicNamed: aKafkaRecord topic.
-	aKafkaRecord partition ifNotNil: [ :index | topic partitionAt: index ].
-	^ self sender add: (self encode: aKafkaRecord) to: topic
+	isTransacting ifTrue: [ ^ self sender inTransactionDo: [ self deliver: aKafkaRecord ] ].
+	transactionalId ifNotNil: [ KafkaError signal: 'A producer with a transactionalId sends in #inTransaction: only' ].
+	^ self deliver: aKafkaRecord
 ]
 
 { #category : 'private' }
@@ -342,6 +350,18 @@ KafkaProducer >> setCluster: aKafkaCluster [
 KafkaProducer >> settings [
 
 	^ cluster settings
+]
+
+{ #category : 'private' }
+KafkaProducer >> timestampOf: aKafkaRecord [
+	"Now, when it has none. A wrong one is refused here, where the user sees which record it is."
+
+	| timestamp |
+	timestamp := aKafkaRecord timestamp ifNil: [ ^ KafkaRecord now ].
+	(timestamp isInteger and: [ timestamp between: 0 and: 16r7FFFFFFFFFFFFFFF ]) ifFalse: [
+		KafkaUnwritableValue signal:
+			'The timestamp of a record is a number of milliseconds since 1970, and not ' , timestamp printString ].
+	^ timestamp
 ]
 
 { #category : 'private' }

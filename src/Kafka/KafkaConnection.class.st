@@ -236,12 +236,8 @@ KafkaConnection >> printOn: aStream [
 KafkaConnection >> readAnswers [
 	"This is what my process does. Whatever goes wrong, those who wait are told."
 
-	[
-		[ [ self isOpen ] whileTrue: [ self take: self nextFrame ] ]
-			on: KafkaError
-			do: [ :error | self failWith: error ] ]
-		on: Error
-		do: [ :error | self failWith: (KafkaError new messageText: error description) ]
+	(KafkaError errorIn: [ [ self isOpen ] whileTrue: [ self take: self nextFrame ] ] saying: 'The connection has failed') ifNotNil: [
+		:error | self failWith: error ]
 ]
 
 { #category : 'private - reading' }
