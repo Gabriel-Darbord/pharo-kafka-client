@@ -69,6 +69,6 @@ KafkaJavaPrograms >> run: aString in: aContainer [
 { #category : 'running' }
 KafkaJavaPrograms >> tearDown [
 
-	super tearDown.
-	directory ifNotNil: [ :folder | folder ensureDeleteAll ]
+	directory ifNotNil: [ :folder | folder ensureDeleteAll ].
+	super tearDown
 ]
