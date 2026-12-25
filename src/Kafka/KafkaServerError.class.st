@@ -57,15 +57,35 @@ KafkaServerError >> errorCode [
 ]
 
 { #category : 'testing' }
+KafkaServerError >> isMemberEpochStale [
+	"STALE_MEMBER_EPOCH, which old versions of a commit in a transaction call ILLEGAL_GENERATION: the member gets the new epoch with its next sign of life."
+
+	^ #( 22 113 ) includes: self code
+]
+
+{ #category : 'testing' }
+KafkaServerError >> isMemberLost [
+	"UNKNOWN_MEMBER_ID or FENCED_MEMBER_EPOCH: a member of a group has to give up its partitions and to join again."
+
+	^ #( 25 110 ) includes: self code
+]
+
+{ #category : 'testing' }
 KafkaServerError >> isMetadataStale [
 
 	^ errorCode isMetadataStale
 ]
 
 { #category : 'testing' }
+KafkaServerError >> isOffsetOutOfRange [
+
+	^ self code = 1
+]
+
+{ #category : 'testing' }
 KafkaServerError >> isRetriable [
 
-	^ errorCode isRetriable
+	^ errorCode isRetriable or: [ self isMemberEpochStale ]
 ]
 
 { #category : 'accessing' }

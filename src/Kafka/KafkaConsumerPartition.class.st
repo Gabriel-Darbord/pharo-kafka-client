@@ -1,0 +1,221 @@
+"
+I am a partition that a consumer reads, and the place where it is.
+
+```
+consumer partitions collect: [ :each | each -> each lag ]
+```
+
+- position: the offset of the next record for the user, nil when it has to be looked up. This is what is committed;
+- fetchOffset: the offset of the next record to ask the broker for. It is ahead of position, because records are asked for before they are needed;
+- version: changes each time that the place is set. What was asked for before that is of no use then;
+- chunkCount: how many KafkaFetchedRecords of mine wait for the user;
+- isOutOfRange: whether the broker has no record at my place any more, so the committed place is of no use;
+- failures: how many attempts in a row have failed;
+- highWatermark: the offset after the last record that can be read;
+- leaderEpoch: which leader wrote the last record that the user got;
+- servedAt: when the broker last sent me something. Those who wait the longest are asked for first.
+"
+Class {
+	#name : 'KafkaConsumerPartition',
+	#superclass : 'KafkaPartitionState',
+	#instVars : [
+		'position',
+		'fetchOffset',
+		'version',
+		'chunkCount',
+		'isFetching',
+		'isOutOfRange',
+		'failures',
+		'highWatermark',
+		'leaderEpoch',
+		'servedAt'
+	],
+	#category : 'Kafka-Consumer',
+	#package : 'Kafka',
+	#tag : 'Consumer'
+}
+
+{ #category : 'fetching' }
+KafkaConsumerPartition >> addChunkUpTo: anInteger [
+
+	fetchOffset := anInteger.
+	chunkCount := chunkCount + 1.
+	servedAt := Time millisecondClockValue
+]
+
+{ #category : 'moving' }
+KafkaConsumerPartition >> advanceTo: anInteger leaderEpoch: anotherInteger [
+	"The user has read all before this offset."
+
+	position := anInteger.
+	leaderEpoch := anotherInteger
+]
+
+{ #category : 'fetching' }
+KafkaConsumerPartition >> beginFetch [
+
+	isFetching := true
+]
+
+{ #category : 'fetching' }
+KafkaConsumerPartition >> endFetch [
+
+	isFetching := false.
+	failures := 0
+]
+
+{ #category : 'fetching' }
+KafkaConsumerPartition >> failFetch [
+
+	isFetching := false.
+	failures := failures + 1
+]
+
+{ #category : 'accessing' }
+KafkaConsumerPartition >> failures [
+
+	^ failures
+]
+
+{ #category : 'accessing' }
+KafkaConsumerPartition >> fetchOffset [
+
+	^ fetchOffset
+]
+
+{ #category : 'testing' }
+KafkaConsumerPartition >> hasChunks [
+
+	^ chunkCount > 0
+]
+
+{ #category : 'testing' }
+KafkaConsumerPartition >> hasPosition [
+
+	^ position isNotNil
+]
+
+{ #category : 'accessing' }
+KafkaConsumerPartition >> highWatermark [
+	"nil before the first answer."
+
+	^ highWatermark
+]
+
+{ #category : 'accessing' }
+KafkaConsumerPartition >> highWatermark: anInteger [
+
+	highWatermark := anInteger
+]
+
+{ #category : 'initialization' }
+KafkaConsumerPartition >> initialize [
+
+	super initialize.
+	version := 0.
+	chunkCount := 0.
+	isFetching := false.
+	isOutOfRange := false.
+	failures := 0.
+	servedAt := 0.
+	leaderEpoch := -1
+]
+
+{ #category : 'testing' }
+KafkaConsumerPartition >> isFetchableAt: milliseconds [
+
+	^ self wantsRecords and: [ retryTime <= milliseconds ]
+]
+
+{ #category : 'testing' }
+KafkaConsumerPartition >> isOutOfRange [
+
+	^ isOutOfRange
+]
+
+{ #category : 'accessing' }
+KafkaConsumerPartition >> key [
+	"How a consumer and its group name me."
+
+	^ topic -> partition
+]
+
+{ #category : 'accessing' }
+KafkaConsumerPartition >> lag [
+	"How many records are left to read, nil when it is not known yet."
+
+	^ (position isNil or: [ highWatermark isNil ]) ifFalse: [ highWatermark - position max: 0 ]
+]
+
+{ #category : 'accessing' }
+KafkaConsumerPartition >> leaderEpoch [
+
+	^ leaderEpoch
+]
+
+{ #category : 'moving' }
+KafkaConsumerPartition >> leaveRange [
+
+	self moveTo: nil.
+	isOutOfRange := true
+]
+
+{ #category : 'moving' }
+KafkaConsumerPartition >> moveTo: anIntegerOrNil [
+	"What was asked for until now is of no use any more."
+
+	version := version + 1.
+	position := anIntegerOrNil.
+	fetchOffset := anIntegerOrNil.
+	chunkCount := 0.
+	isFetching := false.
+	isOutOfRange := false.
+	retryTime := 0
+]
+
+{ #category : 'fetching' }
+KafkaConsumerPartition >> nextFetchTime [
+	"In milliseconds, nil when I have enough or do not know my place."
+
+	^ self wantsRecords ifTrue: [ retryTime ]
+]
+
+{ #category : 'accessing' }
+KafkaConsumerPartition >> position [
+
+	^ position
+]
+
+{ #category : 'printing' }
+KafkaConsumerPartition >> printOn: aStream [
+
+	super printOn: aStream.
+	position ifNotNil: [
+			aStream
+				nextPutAll: ' at ';
+				print: position ]
+]
+
+{ #category : 'fetching' }
+KafkaConsumerPartition >> removeChunk [
+
+	chunkCount := chunkCount - 1
+]
+
+{ #category : 'accessing' }
+KafkaConsumerPartition >> servedAt [
+
+	^ servedAt
+]
+
+{ #category : 'accessing' }
+KafkaConsumerPartition >> version [
+
+	^ version
+]
+
+{ #category : 'testing' }
+KafkaConsumerPartition >> wantsRecords [
+
+	^ fetchOffset isNotNil and: [ isFetching not and: [ chunkCount < 2 ] ]
+]

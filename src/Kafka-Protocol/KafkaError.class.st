@@ -18,8 +18,21 @@ Class {
 }
 
 { #category : 'testing' }
+KafkaError >> isMemberLost [
+
+	^ false
+]
+
+{ #category : 'testing' }
 KafkaError >> isMetadataStale [
 	"Whether the client must first ask again where the partitions are."
+
+	^ false
+]
+
+{ #category : 'testing' }
+KafkaError >> isOffsetOutOfRange [
+	"The broker has no record any more, or not yet, where a consumer wants to read."
 
 	^ false
 ]

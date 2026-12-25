@@ -88,7 +88,7 @@ KafkaGeneratorTest >> testNamesOfStructures [
 {"name":"FetchTopic","versions":"0+","fields":[]},{"name":"FetchableTopicResponse","versions":"0+","fields":[]},
 {"name":"FetchResponsePartition","versions":"0+","fields":[]},{"name":"SnapshotId","versions":"0+","fields":[]}]}'.
 	self
-		assert: (type structs collect: [ :each | each className ]) asArray
+		assert: (type structs collect: [ :each | each className ] as: Array)
 		equals:
 		#( 'KafkaFetchResponseTopic' 'KafkaFetchResponseFetchableTopic' 'KafkaFetchResponsePartition' 'KafkaFetchResponseSnapshotId' )
 ]

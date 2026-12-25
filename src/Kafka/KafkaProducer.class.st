@@ -124,6 +124,16 @@ KafkaProducer >> codec [
 	^ codec
 ]
 
+{ #category : 'transactions' }
+KafkaProducer >> commitOffsetsOf: aKafkaConsumer [
+	"In the block of #inTransaction:. What the consumer has read counts for its group when the transaction is committed, and not when it is given up. So a record is read and its results are written once, or nothing of it is seen.
+
+The consumer has a group, #commitsAlone: false and #readsCommitted: true. After a transaction that was given up, #seekToCommitted takes it back."
+
+	isTransacting ifFalse: [ KafkaError signal: 'Offsets are committed by a producer in the block of #inTransaction:' ].
+	aKafkaConsumer commitThrough: self sender
+]
+
 { #category : 'accessing' }
 KafkaProducer >> compression: aSymbol [
 	"#none, #gzip, and with the packages for them #zstd and #lz4."

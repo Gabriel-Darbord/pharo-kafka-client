@@ -103,6 +103,13 @@ KafkaMetadata >> time [
 ]
 
 { #category : 'accessing' }
+KafkaMetadata >> topicNamed: aString [
+	"Signals UNKNOWN_TOPIC_OR_PARTITION, which can be tried again."
+
+	^ topics at: aString ifAbsent: [ KafkaServerError signalCode: 3 ]
+]
+
+{ #category : 'accessing' }
 KafkaMetadata >> topics [
 
 	^ topics

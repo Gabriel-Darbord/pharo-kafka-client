@@ -48,25 +48,44 @@ KafkaRecordBatch class >> allIn: aByteArray [
 
 { #category : 'instance creation' }
 KafkaRecordBatch class >> allIn: aByteArray topic: aString partition: index [
+
+	| batches |
+	batches := OrderedCollection new.
+	self
+		allIn: aByteArray
+		topic: aString
+		partition: index
+		do: [ :each | batches add: each ].
+	^ batches
+]
+
+{ #category : 'instance creation' }
+KafkaRecordBatch class >> allIn: aByteArray topic: aString partition: index do: aBlock [
 	"A broker cuts its answer at the size that the client asked for, so the last batch can be cut short. I leave it out. When it is the only one, nobody can go on from there, and that is an error."
 
-	| reader batches |
+	| reader isEmpty |
 	reader := KafkaReader on: aByteArray.
-	batches := OrderedCollection new.
+	isEmpty := true.
 	[ self isWholeBatchNext: reader ] whileTrue: [
-			batches add: (self new
+			aBlock value: (self new
 					 setTopic: aString partition: index;
 					 readFrom: reader;
-					 yourself) ].
-	(batches isEmpty and: [ reader atEnd not ]) ifTrue: [
-		KafkaDamagedData signal: ('A batch of records is cut short after {1} bytes' format: { aByteArray size }) ].
-	^ batches
+					 yourself).
+			isEmpty := false ].
+	(isEmpty and: [ reader atEnd not ]) ifTrue: [
+		KafkaDamagedData signal: ('A batch of records is cut short after {1} bytes' format: { aByteArray size }) ]
 ]
 
 { #category : 'accessing' }
 KafkaRecordBatch class >> defaultMaximumUnpackedSize [
 
 	^ 100 * 1024 * 1024
+]
+
+{ #category : 'testing' }
+KafkaRecordBatch class >> isWholeBatchIn: aByteArray [
+
+	^ self isWholeBatchNext: (KafkaReader on: aByteArray)
 ]
 
 { #category : 'private' }

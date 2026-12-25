@@ -9,16 +9,12 @@ When the broker refuses the lowest one because of its number, there is a gap: a 
 
 A broker takes any number from a producer that it does not know yet. So a second batch could overtake the first one when that one has to be sent again. Until the broker has confirmed one batch, only one is on its way.
 
-- isRecognized: whether it has confirmed one;
-- retryTime: when I may send again after a failure, in milliseconds;
-- refusedMetadata: the metadata that named the wrong leader. I wait for other metadata.
+- isRecognized: whether it has confirmed one.
 "
 Class {
 	#name : 'KafkaPartitionQueue',
-	#superclass : 'Object',
+	#superclass : 'KafkaPartitionState',
 	#instVars : [
-		'topic',
-		'partition',
 		'waiting',
 		'retrying',
 		'inFlight',
@@ -26,22 +22,12 @@ Class {
 		'producerId',
 		'epoch',
 		'needsNewEpoch',
-		'retryTime',
-		'refusedMetadata',
 		'isRecognized'
 	],
 	#category : 'Kafka-Producer',
 	#package : 'Kafka',
 	#tag : 'Producer'
 }
-
-{ #category : 'instance creation' }
-KafkaPartitionQueue class >> topic: aString partition: index [
-
-	^ self new
-		  setTopic: aString partition: index;
-		  yourself
-]
 
 { #category : 'adding' }
 KafkaPartitionQueue >> add: aKafkaProducerBatch [
@@ -93,8 +79,7 @@ KafkaPartitionQueue >> initialize [
 	retrying := OrderedCollection new.
 	inFlight := OrderedCollection new.
 	needsNewEpoch := false.
-	isRecognized := false.
-	retryTime := 0
+	isRecognized := false
 ]
 
 { #category : 'private' }
@@ -168,21 +153,11 @@ KafkaPartitionQueue >> openBatchFor: recordSize limit: batchSize [
 	^ last size + recordSize <= batchSize ifTrue: [ last ]
 ]
 
-{ #category : 'accessing' }
-KafkaPartitionQueue >> partition [
-
-	^ partition
-]
-
 { #category : 'printing' }
 KafkaPartitionQueue >> printOn: aStream [
 
 	super printOn: aStream.
 	aStream
-		nextPutAll: ' for ';
-		nextPutAll: topic;
-		nextPut: $-;
-		print: partition;
 		nextPutAll: ', waiting: ';
 		print: waiting size;
 		nextPutAll: ', on their way: ';
@@ -203,18 +178,6 @@ KafkaPartitionQueue >> readyBatchAt: now linger: milliseconds limit: count [
 	(waiting isEmpty or: [ self isFullWith: count ]) ifTrue: [ ^ nil ].
 	first := waiting first.
 	^ (waiting size > 1 or: [ now - first startTime >= milliseconds ]) ifTrue: [ first ]
-]
-
-{ #category : 'accessing' }
-KafkaPartitionQueue >> refusedMetadata [
-
-	^ refusedMetadata
-]
-
-{ #category : 'accessing' }
-KafkaPartitionQueue >> refusedMetadata: aKafkaMetadata [
-
-	refusedMetadata := aKafkaMetadata
 ]
 
 { #category : 'answers' }
@@ -239,19 +202,6 @@ KafkaPartitionQueue >> retry: aKafkaProducerBatch at: milliseconds [
 	self retryAt: milliseconds
 ]
 
-{ #category : 'answers' }
-KafkaPartitionQueue >> retryAt: milliseconds [
-
-	retryTime := retryTime max: milliseconds
-]
-
-{ #category : 'initialization' }
-KafkaPartitionQueue >> setTopic: aString partition: index [
-
-	topic := aString.
-	partition := index
-]
-
 { #category : 'numbering' }
 KafkaPartitionQueue >> startWithProducerId: anInteger epoch: anotherInteger transactional: aBoolean [
 	"The numbers begin at 0. The batches that were refused get new ones."
@@ -272,12 +222,6 @@ KafkaPartitionQueue >> take: aKafkaProducerBatch transactional: aBoolean [
 	inFlight addLast: aKafkaProducerBatch.
 	aKafkaProducerBatch prepare.
 	(self isNumbered and: [ aKafkaProducerBatch sequence isNil ]) ifTrue: [ self number: aKafkaProducerBatch transactional: aBoolean ]
-]
-
-{ #category : 'accessing' }
-KafkaPartitionQueue >> topic [
-
-	^ topic
 ]
 
 { #category : 'accessing' }

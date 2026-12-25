@@ -1,39 +1,28 @@
 "
 I send the batches of a KafkaProducer, in a process of my own.
 
-Each time that I wake up, I look at the KafkaPartitionQueue of each partition, take the batches that may go, and send one request to each broker that leads some of these partitions. I never wait for one broker while another one could work: connections are opened, and metadata is asked, in other processes, which wake me up when they are done.
+Each time that I wake up, I look at the KafkaPartitionQueue of each partition, take the batches that may go, and send one request to each broker that leads some of these partitions.
 
 When an answer comes, the process that reads the connection tells me. I decide what to do with each batch: it is done, it goes back to its queue, or it is lost for good.
 
 - queues: from the name of a topic to a dictionary, from the number of a partition to its KafkaPartitionQueue;
-- guard: protects my queues and my numbers. No promise is kept, and nothing is sent, while it is taken;
-- wakeup: signaled when I should look again;
 - room: signaled when a batch is finished, for those who wait because bufferedSize is too large;
 - flushes: how many calls of #flush wait now. Then no batch waits for more records;
-- producerId, epoch: what the broker gave me to number the batches with, nil before;
-- connections: from a broker to the promise of the connection to it;
-- failure: why no record can be sent any more, nil while I work;
-- firstLostError: of the first batch that was lost since the last #flush.
+- identity: who I am for the brokers;
+- firstLostError: of the first batch that was lost since the last #flush;
+- hasSent: whether the transaction of now has something that the broker must commit or give up;
+- isAborting: while a transaction is given up, nothing is sent again.
 "
 Class {
 	#name : 'KafkaSender',
-	#superclass : 'Object',
+	#superclass : 'KafkaLeaderClient',
 	#instVars : [
 		'producer',
-		'cluster',
 		'partitioner',
 		'queues',
-		'guard',
-		'wakeup',
 		'room',
-		'process',
 		'bufferedSize',
 		'flushes',
-		'connections',
-		'isRefreshing',
-		'nextRefreshTime',
-		'refreshes',
-		'failure',
 		'firstLostError',
 		'identity',
 		'isAborting',
@@ -60,7 +49,7 @@ KafkaSender >> abortTransaction [
 	guard critical: [
 			isAborting := true.
 			lost := self removeBatches: [ :queue | queue notOnTheirWay ].
-			left := self allQueues flatCollect: [ :queue | queue unfinished ] ].
+			left := self partitionStates flatCollect: [ :queue | queue unfinished ] ].
 	lost do: [ :each |
 		self lose: each because: (KafkaAborted new messageText: 'The transaction was given up before the record was sent') ].
 	left do: [ :each | each promise isDoneWithin: cluster settings requestTimeout * 2 ].
@@ -92,12 +81,6 @@ KafkaSender >> add: aKafkaRecord to: aKafkaTopic [
 	^ delivery
 ]
 
-{ #category : 'private' }
-KafkaSender >> allQueues [
-
-	^ queues values flatCollect: [ :each | each values ]
-]
-
 { #category : 'answers' }
 KafkaSender >> answerFor: aKafkaPartitionQueue to: aProduceRequest in: aProduceResponseOrNil [
 	"A promise that is done, with the offset of the first record or an error. The offset is -1 when the broker does not tell it. New versions name a topic by its id, old ones by its name."
@@ -120,16 +103,6 @@ KafkaSender >> answerIn: aPartitionProduceResponse [
 		  ifTrue: [ KafkaPromise value: aPartitionProduceResponse baseOffset ]
 		  ifFalse: [
 		  KafkaPromise failed: (KafkaServerError code: aPartitionProduceResponse errorCode text: aPartitionProduceResponse errorMessage) ]
-]
-
-{ #category : 'private' }
-KafkaSender >> askMetadata [
-
-	[
-		cluster refreshMetadata.
-		refreshes := 0 ]
-		on: KafkaError
-		do: [ :error | error isRetriable ifFalse: [ self stopBecause: error ] ]
 ]
 
 { #category : 'numbering' }
@@ -156,23 +129,36 @@ KafkaSender >> bufferedSize [
 ]
 
 { #category : 'transactions' }
+KafkaSender >> commitOffsets: aBlock of: groupId [
+	"The block answers the request, a new one for each try. When it fails, the transaction can not be committed."
+
+	hasSent := true.
+	[
+		cluster
+			retry: [
+					| request |
+					request := aBlock value.
+					request
+						transactionalId: identity transactionalId;
+						producerId: identity producerId;
+						producerEpoch: identity epoch.
+					cluster
+						askCoordinatorOf: groupId
+						type: 0
+						request: request
+						errorCode: [ :answer | KafkaConsumedOffsets firstErrorIn: answer ] ]
+			within: producer deliveryTimeout ]
+		on: KafkaError
+		do: [ :error |
+				guard critical: [ firstLostError ifNil: [ firstLostError := error ] ].
+				error pass ]
+]
+
+{ #category : 'transactions' }
 KafkaSender >> commitTransaction [
 	"All is confirmed already."
 
 	self endTransactionWith: true
-]
-
-{ #category : 'connections' }
-KafkaSender >> connectionFor: aKafkaPartitionQueue [
-	"To the leader of the partition, or nil when it is not there yet. Then I am woken up when it is."
-
-	^ (self leaderFor: aKafkaPartitionQueue) ifNotNil: [ :leader |
-			  | promise |
-			  promise := connections at: leader ifAbsentPut: [
-					             (cluster promiseOfConnectionTo: leader role: #produce)
-						             whenDone: [ wakeup signal ];
-						             yourself ].
-			  (promise isDone and: [ promise isFailed not ]) ifTrue: [ promise value ] ]
 ]
 
 { #category : 'sending' }
@@ -195,13 +181,7 @@ KafkaSender >> endTransactionWith: isCommit [
 						self stopBecause: error.
 						error pass ] ].
 	hasSent := false.
-	guard critical: [ self allQueues do: [ :each | each forgetNumbers ] ]
-]
-
-{ #category : 'accessing' }
-KafkaSender >> failure [
-
-	^ failure
+	guard critical: [ self partitionStates do: [ :each | each forgetNumbers ] ]
 ]
 
 { #category : 'private' }
@@ -220,7 +200,7 @@ KafkaSender >> flush [
 	| all |
 	all := guard critical: [
 			       flushes := flushes + 1.
-			       self allQueues flatCollect: [ :each | each unfinished ] ].
+			       self partitionStates flatCollect: [ :each | each unfinished ] ].
 	[
 		wakeup signal.
 		all do: [ :each | each promise waitUntilDone ] ] ensure: [ guard critical: [ flushes := flushes - 1 ] ].
@@ -239,15 +219,9 @@ KafkaSender >> initialize [
 	super initialize.
 	partitioner := KafkaPartitioner new.
 	queues := Dictionary new.
-	guard := Semaphore forMutualExclusion.
-	wakeup := Semaphore new.
 	room := Semaphore new.
 	bufferedSize := 0.
 	flushes := 0.
-	connections := Dictionary new.
-	isRefreshing := false.
-	nextRefreshTime := 0.
-	refreshes := 0.
 	isAborting := false.
 	hasSent := false
 ]
@@ -265,25 +239,6 @@ KafkaSender >> isOutOfOrder: aKafkaError of: aKafkaProducerBatch in: aKafkaParti
 	^ true
 ]
 
-{ #category : 'testing' }
-KafkaSender >> isRunning [
-
-	^ failure isNil
-]
-
-{ #category : 'metadata' }
-KafkaSender >> leaderFor: aKafkaPartitionQueue [
-	"nil when it is not known now. Then metadata is asked in another process."
-
-	| metadata leader |
-	metadata := cluster knownMetadata.
-	cluster isMetadataStale ifTrue: [ self refreshMetadata ].
-	metadata == aKafkaPartitionQueue refusedMetadata ifFalse: [
-		leader := metadata leaderOf: aKafkaPartitionQueue partition in: aKafkaPartitionQueue topic ].
-	leader ifNil: [ self refreshMetadata ].
-	^ leader
-]
-
 { #category : 'private' }
 KafkaSender >> limitInFlight [
 	"The broker remembers the last five batches of each partition. Without numbers, a batch that is sent again could come after the next one."
@@ -299,17 +254,6 @@ KafkaSender >> linger [
 	^ flushes > 0
 		  ifTrue: [ 0 ]
 		  ifFalse: [ producer linger asMilliSeconds ]
-]
-
-{ #category : 'connections' }
-KafkaSender >> lookAtConnections [
-	"I forget those that are of no more use. When one could not be opened, the partitions of that broker wait a little."
-
-	connections copy keysAndValuesDo: [ :leader :promise |
-			promise isDone ifTrue: [
-					(promise isFailed or: [ promise value isUsable not ]) ifTrue: [
-							connections removeKey: leader.
-							promise isFailed ifTrue: [ guard critical: [ self postponeQueuesOf: leader because: promise error ] ] ] ] ]
 ]
 
 { #category : 'private' }
@@ -359,6 +303,12 @@ KafkaSender >> newBatchFor: aKafkaRecord in: aKafkaTopic [
 	^ batch
 ]
 
+{ #category : 'private' }
+KafkaSender >> noteError: aKafkaError for: aKafkaPartitionQueue [
+
+	aKafkaPartitionQueue unfinished do: [ :each | each lastError: aKafkaError ]
+]
+
 { #category : 'numbering' }
 KafkaSender >> number: aKafkaPartitionQueue [
 
@@ -373,7 +323,7 @@ KafkaSender >> obtainIdentity [
 		on: KafkaError
 		do: [ :error |
 				error isRetriable ifFalse: [ error pass ].
-				guard critical: [ self allQueues do: [ :queue | queue unfinished do: [ :each | each lastError: error ] ] ].
+				guard critical: [ self partitionStates do: [ :queue | queue unfinished do: [ :each | each lastError: error ] ] ].
 				cluster settings firstRetryDelay wait ]
 ]
 
@@ -399,21 +349,10 @@ KafkaSender >> partitionFor: keyBytes in: aKafkaTopic [
 		  ifNotNil: [ partitioner partitionForKey: keyBytes in: count ]
 ]
 
-{ #category : 'private' }
-KafkaSender >> postpone: aKafkaPartitionQueue after: aKafkaError attempts: count [
+{ #category : 'accessing' }
+KafkaSender >> partitionStates [
 
-	aKafkaPartitionQueue retryAt: Time millisecondClockValue + (cluster settings retryDelayAfter: count).
-	aKafkaError isMetadataStale ifTrue: [ aKafkaPartitionQueue refusedMetadata: cluster knownMetadata ]
-]
-
-{ #category : 'connections' }
-KafkaSender >> postponeQueuesOf: aKafkaBroker because: aKafkaError [
-
-	aKafkaError isRetriable ifFalse: [ aKafkaError copy signal ].
-	self allQueues do: [ :queue |
-			(queue hasWork and: [ (self leaderFor: queue) = aKafkaBroker ]) ifTrue: [
-					queue unfinished do: [ :each | each lastError: aKafkaError ].
-					self postpone: queue after: aKafkaError attempts: 1 ] ]
+	^ queues values flatCollect: [ :each | each values ] as: OrderedCollection
 ]
 
 { #category : 'private' }
@@ -426,25 +365,11 @@ KafkaSender >> queueFor: aKafkaRecord in: aKafkaTopic [
 		  ifAbsentPut: [ KafkaPartitionQueue topic: aKafkaTopic name partition: index ]
 ]
 
-{ #category : 'metadata' }
-KafkaSender >> refreshMetadata [
-	"In another process. I wait a little before the next time, longer after each failure."
-
-	(isRefreshing or: [ Time millisecondClockValue < nextRefreshTime ]) ifTrue: [ ^ self ].
-	isRefreshing := true.
-	[
-		[ self askMetadata ] ensure: [
-				refreshes := refreshes + 1.
-				nextRefreshTime := Time millisecondClockValue + (cluster settings retryDelayAfter: refreshes).
-				isRefreshing := false.
-				wakeup signal ] ] forkAt: KafkaConnection priority named: 'Kafka asks for metadata'
-]
-
 { #category : 'private' }
 KafkaSender >> removeBatches: aBlock [
 	"The block answers those of one queue."
 
-	^ self allQueues flatCollect: [ :queue |
+	^ self partitionStates flatCollect: [ :queue |
 			  (aBlock value: queue) collect: [ :each |
 					  self finish: each of: queue.
 					  each ] ]
@@ -484,16 +409,10 @@ KafkaSender >> retry: aKafkaProducerBatch of: aKafkaPartitionQueue after: aKafka
 	^ true
 ]
 
-{ #category : 'running' }
-KafkaSender >> run [
-	"A failure of this method would leave all the others waiting, so it is told to them."
+{ #category : 'accessing' }
+KafkaSender >> role [
 
-	[
-		[ [ failure isNil ] whileTrue: [ self sleepFor: self sendWhatIsReady ] ]
-			on: KafkaError
-			do: [ :error | self stopBecause: error ] ]
-		on: Error
-		do: [ :error | self stopBecause: (KafkaError new messageText: 'The producer has failed: ' , error description) ]
+	^ #produce
 ]
 
 { #category : 'sending' }
@@ -529,22 +448,6 @@ KafkaSender >> sendRequestFor: pairs over: aKafkaConnection [
 	promise whenDone: [ self take: promise of: request for: pairs ]
 ]
 
-{ #category : 'running' }
-KafkaSender >> sendWhatIsReady [
-	"Answers after how many milliseconds I have to look again, or nil when only an event can change something."
-
-	| now ready |
-	self loseOldBatches.
-	(guard critical: [ self allQueues anySatisfy: [ :each | each hasWork ] ]) ifFalse: [ ^ nil ].
-	self lookAtConnections.
-	[
-		self needsIdentity ifTrue: [ self obtainIdentity ].
-		now := Time millisecondClockValue.
-		ready := guard critical: [ self takeReadyBatchesAt: now ].
-		ready isEmpty ] whileFalse: [ ready keysAndValuesDo: [ :connection :pairs | self send: pairs over: connection ] ].
-	^ guard critical: [ self timeToSleepFrom: now ]
-]
-
 { #category : 'initialization' }
 KafkaSender >> setProducer: aKafkaProducer identity: aKafkaProducerIdentity [
 
@@ -577,29 +480,13 @@ KafkaSender >> sizeOf: aKafkaRecord [
 ]
 
 { #category : 'running' }
-KafkaSender >> sleepFor: millisecondsOrNil [
-	"Several events are one reason to look again."
-
-	millisecondsOrNil ifNil: [ wakeup wait ] ifNotNil: [ wakeup waitTimeoutMilliseconds: millisecondsOrNil ].
-	wakeup consumeAllSignals
-]
-
-{ #category : 'running' }
-KafkaSender >> start [
-
-	process := [ self run ] forkAt: KafkaConnection priority named: 'Kafka sends for ' , cluster settings clientId
-]
-
-{ #category : 'running' }
 KafkaSender >> stopBecause: aKafkaError [
 	"All that is not confirmed yet fails with this error."
 
 	| lost |
-	lost := guard critical: [
-			        failure ifNil: [ failure := aKafkaError ].
-			        self removeBatches: [ :queue | queue unfinished ] ].
-	lost do: [ :each | self lose: each because: aKafkaError ].
-	wakeup signal
+	super stopBecause: aKafkaError.
+	lost := guard critical: [ self removeBatches: [ :queue | queue unfinished ] ].
+	lost do: [ :each | self lose: each because: aKafkaError ]
 ]
 
 { #category : 'answers' }
@@ -641,7 +528,7 @@ KafkaSender >> takeReadyBatchesAt: now [
 
 	| ready |
 	ready := OrderedDictionary new.
-	self allQueues do: [ :queue |
+	self partitionStates do: [ :queue |
 			self needsIdentity ifTrue: [ ^ ready ].
 			queue needsNewEpoch ifTrue: [ self beginAgain: queue ].
 			(queue readyBatchAt: now linger: self linger limit: self limitInFlight) ifNotNil: [ :batch |
@@ -651,21 +538,6 @@ KafkaSender >> takeReadyBatchesAt: now [
 							hasSent := true.
 							(ready at: connection ifAbsentPut: [ OrderedCollection new ]) add: queue -> batch ] ] ].
 	^ ready
-]
-
-{ #category : 'private' }
-KafkaSender >> timeToSleepFrom: now [
-	"A partition that could send at this time, and did not, waits for a connection or for metadata. I am woken up then. At most a second, because old batches are lost after some time."
-
-	| times |
-	times := (self allQueues
-		          collect: [ :each | each nextTimeWithLinger: self linger limit: self limitInFlight ]
-		          as: OrderedCollection) reject: [ :each | each isNil ].
-	times add: nextRefreshTime.
-	^ (times inject: now + 1000 into: [ :least :each |
-			   each > now
-				   ifTrue: [ least min: each ]
-				   ifFalse: [ least ] ]) - Time millisecondClockValue max: 1
 ]
 
 { #category : 'adding' }
@@ -680,4 +552,24 @@ KafkaSender >> waitForRoom [
 								 bufferedSize.
 								 producer deliveryTimeout humanReadablePrintString }) ].
 			room waitTimeoutMilliseconds: 100 ]
+]
+
+{ #category : 'running' }
+KafkaSender >> work [
+	"A batch that is full or old enough, and all of them while somebody flushes."
+
+	| now ready |
+	self loseOldBatches.
+	(guard critical: [ self partitionStates anySatisfy: [ :each | each hasWork ] ]) ifFalse: [ ^ nil ].
+	self lookAtConnections.
+	[
+		self needsIdentity ifTrue: [ self obtainIdentity ].
+		now := Time millisecondClockValue.
+		ready := guard critical: [ self takeReadyBatchesAt: now ].
+		ready isEmpty ] whileFalse: [ ready keysAndValuesDo: [ :connection :pairs | self send: pairs over: connection ] ].
+	^ guard critical: [
+			  self
+				  millisecondsUntil:
+				  (self partitionStates collect: [ :each | each nextTimeWithLinger: self linger limit: self limitInFlight ])
+				  from: now ]
 ]
