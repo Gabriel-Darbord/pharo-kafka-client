@@ -1,0 +1,14 @@
+# Changelog
+
+## Unreleased
+
+- The messages of the protocol, generated from the descriptions of Apache Kafka 4.4.0.
+- A producer that writes each record once and in order, with batches, keys, headers, and
+  compression with gzip, zstandard and LZ4.
+- Transactions, also with the offsets of a consumer.
+- A consumer that reads from any place, alone or in a group (KIP-848).
+- TLS, client certificates, and passwords with PLAIN and SCRAM.
+- An administration that lists, creates and deletes topics, and shows how far groups are
+  behind.
+- Tabs in the inspector for topics, groups and records.
+- Producers and consumers finish their work when the image quits.
