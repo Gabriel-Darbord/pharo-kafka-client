@@ -1,0 +1,15 @@
+SmalltalkCISpec {
+  #loading : [
+    SCIMetacelloLoadSpec {
+      #baseline : 'Kafka',
+      #directory : 'src',
+      #load : [ 'Compression-Tests', 'Broker-Tests' ],
+      #onConflict : #useIncoming,
+      #onUpgrade : #useIncoming,
+      #platforms : [ #pharo ]
+    }
+  ],
+  #testing : {
+    #packages : [ 'Kafka-Compression-Tests', 'Kafka-Broker-Tests' ]
+  }
+}

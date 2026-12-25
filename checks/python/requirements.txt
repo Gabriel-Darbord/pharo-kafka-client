@@ -1,0 +1,4 @@
+# The client that is based on librdkafka, for Linux on x86-64 and on arm64.
+confluent-kafka==2.16.0 \
+    --hash=sha256:b19f5a57c751c924704d98f8415cbfd0b6aec44c43e6442564f8b2a9c44016a2 \
+    --hash=sha256:0ed7c45e685ccb98c98f3c0d3d73f92840ed85e0e625f1f6905b4368b27de4bf
