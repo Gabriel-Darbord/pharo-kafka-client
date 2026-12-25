@@ -200,11 +200,27 @@ KafkaAdministration >> groupsOf: aKafkaBroker [
 	^ answer groups collect: [ :each | (KafkaGroup in: self) readListed: each ]
 ]
 
+{ #category : 'topics' }
+KafkaAdministration >> lastRecords: count of: aTopicName [
+	"The newest ones, sorted by their time. No group moves on by that."
+
+	| consumer records |
+	self topicNamed: aTopicName.
+	consumer := KafkaConsumer new
+		            setCluster: (KafkaCluster withSettings: self settings) topics: { aTopicName };
+		            yourself.
+	records := [
+		           consumer
+			           seekToLast: count;
+			           upToEnd ] ensure: [ consumer close ].
+	^ (records sorted: #timestamp ascending , #partition ascending , #offset ascending) last: (count min: records size)
+]
+
 { #category : 'private - topics' }
 KafkaAdministration >> metadataOf: namesOrNil [
 	"nil means all the topics."
 
-	| answer |
+	| answer metadata |
 	answer := cluster retry: [
 			          cluster askAnyBroker: (KafkaMetadataRequest new
 					           allowAutoTopicCreation: false;
@@ -215,7 +231,9 @@ KafkaAdministration >> metadataOf: namesOrNil [
 													            yourself ] ]);
 					           yourself) ].
 	KafkaServerError signalCode: answer errorCode.
-	^ KafkaMetadata from: answer after: KafkaMetadata new
+	metadata := KafkaMetadata from: answer after: KafkaMetadata new.
+	metadata topics do: [ :each | each administration: self ].
+	^ metadata
 ]
 
 { #category : 'private' }

@@ -47,6 +47,15 @@ Class {
 	#tag : 'Consumer'
 }
 
+{ #category : 'running' }
+KafkaGroupMember >> abandon [
+	"Without an epoch I have nothing to leave."
+
+	isStopping := true.
+	epoch := 0.
+	wakeup signal
+]
+
 { #category : 'private' }
 KafkaGroupMember >> ask: aRequest [
 

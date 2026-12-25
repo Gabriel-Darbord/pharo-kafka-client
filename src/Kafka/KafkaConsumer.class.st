@@ -93,6 +93,18 @@ KafkaConsumer class >> on: aString topics: names [
 		  yourself
 ]
 
+{ #category : 'closing' }
+KafkaConsumer >> abandon [
+	"Closes me without a word to the brokers: the connections belong to a Pharo that has ended, and another member can have my partitions already. Does not wait for the process that reads."
+
+	isClosed := true.
+	KafkaOpenClients remove: self.
+	assignment abandon.
+	fetcher stopBecause: (KafkaClosed new messageText: 'The consumer was closed when the image was started again').
+	cluster close.
+	news signal
+]
+
 { #category : 'accessing' }
 KafkaConsumer >> assignment [
 
@@ -107,11 +119,19 @@ KafkaConsumer >> close [
 	using critical: [
 			isClosed ifTrue: [ ^ self ].
 			isClosed := true.
+			KafkaOpenClients remove: self.
 			isStarted ifTrue: [
 					(commitsAlone and: [ assignment incarnation = incarnation ]) ifTrue: [ self commitIfPossible ].
 					assignment stop.
 					fetcher stopBecause: (KafkaClosed new messageText: 'The consumer was closed') ].
 			cluster close ]
+]
+
+{ #category : 'closing' }
+KafkaConsumer >> closesLast [
+	"See KafkaOpenClients."
+
+	^ false
 ]
 
 { #category : 'accessing' }
@@ -213,7 +233,7 @@ KafkaConsumer >> do: aBlock [
 
 	isStopping := false.
 	[ isStopping or: [ isClosed ] ] whileFalse: [
-		using critical: [ isClosed ifFalse: [ (self recordWithin: 100 milliSeconds) ifNotNil: [ :each | self give: each to: aBlock ] ] ] ]
+		using critical: [ isClosed ifFalse: [ self recordUnlessClosed ifNotNil: [ :each | self give: each to: aBlock ] ] ] ]
 ]
 
 { #category : 'private' }
@@ -505,6 +525,13 @@ KafkaConsumer >> prepareCommit [
 	self countAsRead
 ]
 
+{ #category : 'closing' }
+KafkaConsumer >> prepareToQuit [
+	"See KafkaOpenClients. My #do: ends after the record that it has."
+
+	self stop
+]
+
 { #category : 'settings' }
 KafkaConsumer >> readsCommitted [
 
@@ -515,6 +542,17 @@ KafkaConsumer >> readsCommitted [
 KafkaConsumer >> readsCommitted: aBoolean [
 
 	readsCommitted := aBoolean
+]
+
+{ #category : 'private' }
+KafkaConsumer >> recordUnlessClosed [
+	"#abandon does not wait for the process that reads. For #do: it is an end like any other."
+
+	^ [ self recordWithin: 100 milliSeconds ]
+		  on: KafkaClosed
+		  do: [ :error |
+				  isClosed ifFalse: [ error pass ].
+				  nil ]
 ]
 
 { #category : 'private' }
@@ -576,6 +614,18 @@ KafkaConsumer >> seekToEnd [
 ]
 
 { #category : 'moving' }
+KafkaConsumer >> seekToLast: count [
+	"So many offsets before the end of each partition that I have now, or to its beginning. There can be fewer records than offsets: a transaction uses some, and a compacted topic has holes."
+
+	self seek: [ :keys |
+			| beginning |
+			beginning := self offsetFinder beginningOf: keys.
+			(self offsetFinder endOf: keys) associations
+				collect: [ :each | each key -> (each value - count max: (beginning at: each key)) ]
+				as: Dictionary ]
+]
+
+{ #category : 'moving' }
 KafkaConsumer >> seekToTime: aDateAndTime [
 	"To the first record of each partition that is not older, or to the end."
 
@@ -612,6 +662,7 @@ KafkaConsumer >> start [
 
 	isClosed ifTrue: [ KafkaClosed signal: 'The consumer was closed' ].
 	isStarted ifTrue: [ ^ self ].
+	KafkaOpenClients add: self.
 	assignment start.
 	fetcher start.
 	isStarted := true

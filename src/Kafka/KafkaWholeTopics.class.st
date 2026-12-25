@@ -16,6 +16,12 @@ Class {
 	#tag : 'Consumer'
 }
 
+{ #category : 'running' }
+KafkaWholeTopics >> abandon [
+
+	
+]
+
 { #category : 'private' }
 KafkaWholeTopics >> add: somePartitions [
 	"A partition does not go away, so one that is missing is an accident of the metadata."

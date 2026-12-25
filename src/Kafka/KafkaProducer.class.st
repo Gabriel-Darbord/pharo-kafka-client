@@ -58,6 +58,13 @@ KafkaProducer class >> on: aString [
 		  yourself
 ]
 
+{ #category : 'closing' }
+KafkaProducer >> abandon [
+	"Closes me without a word to the brokers: the connections belong to a Pharo that has ended. What was not confirmed counts as lost here."
+
+	self closeBecause: 'The producer was closed when the image was started again'
+]
+
 { #category : 'accessing' }
 KafkaProducer >> acks [
 	"As the protocol says it: -1 for all."
@@ -106,10 +113,23 @@ KafkaProducer >> close [
 	"Sends what is left first, and signals the error when some of it is lost. I am closed in any case."
 
 	isClosed ifTrue: [ ^ self ].
-	[ self flush ] ensure: [
-			guard critical: [ isClosed := true ].
-			sender ifNotNil: [ sender stopBecause: (KafkaClosed new messageText: 'The producer was closed') ].
-			cluster close ]
+	[ self flush ] ensure: [ self closeBecause: 'The producer was closed' ]
+]
+
+{ #category : 'private' }
+KafkaProducer >> closeBecause: aString [
+
+	guard critical: [ isClosed := true ].
+	KafkaOpenClients remove: self.
+	sender ifNotNil: [ sender stopBecause: (KafkaClosed new messageText: aString) ].
+	cluster close
+]
+
+{ #category : 'closing' }
+KafkaProducer >> closesLast [
+	"See KafkaOpenClients."
+
+	^ true
 ]
 
 { #category : 'accessing' }
@@ -254,6 +274,13 @@ KafkaProducer >> newIdentity [
 		  yourself
 ]
 
+{ #category : 'closing' }
+KafkaProducer >> prepareToQuit [
+	"See KafkaOpenClients."
+
+	self flush
+]
+
 { #category : 'printing' }
 KafkaProducer >> printOn: aStream [
 
@@ -298,6 +325,7 @@ KafkaProducer >> sender [
 			  guard critical: [
 					  isClosed ifTrue: [ KafkaClosed signal: 'The producer was closed' ].
 					  sender ifNil: [
+							  KafkaOpenClients add: self.
 							  sender := (KafkaSender for: self identity: self newIdentity)
 								            start;
 								            yourself ] ] ]

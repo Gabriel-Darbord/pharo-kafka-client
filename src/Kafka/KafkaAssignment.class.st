@@ -29,6 +29,13 @@ KafkaAssignment class >> in: aKafkaCluster topics: names news: aSemaphore [
 		  yourself
 ]
 
+{ #category : 'running' }
+KafkaAssignment >> abandon [
+	"Ends without a word to the brokers."
+
+	self subclassResponsibility
+]
+
 { #category : 'offsets' }
 KafkaAssignment >> commit: someKafkaConsumedOffsets [
 	"Waits for the confirmation. Only when I keep offsets."

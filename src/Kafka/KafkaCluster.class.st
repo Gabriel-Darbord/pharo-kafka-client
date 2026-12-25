@@ -48,6 +48,15 @@ KafkaCluster class >> on: aString [
 	^ cluster
 ]
 
+{ #category : 'instance creation' }
+KafkaCluster class >> withSettings: aKafkaSettings [
+	"With connections of its own."
+
+	^ self new
+		  settings: aKafkaSettings;
+		  yourself
+]
+
 { #category : 'metadata' }
 KafkaCluster >> addTopicNamed: aString [
 
@@ -352,6 +361,12 @@ KafkaCluster >> retry: aBlock within: aDuration [
 KafkaCluster >> settings [
 
 	^ settings
+]
+
+{ #category : 'initialization' }
+KafkaCluster >> settings: aKafkaSettings [
+
+	settings := aKafkaSettings
 ]
 
 { #category : 'metadata' }

@@ -64,7 +64,8 @@ KafkaGroup >> name [
 KafkaGroup >> places [
 	"One KafkaGroupPlace for each partition that I have read or that a member has now, sorted."
 
-	^ places ifNil: [ places := self readPlaces ]
+	places ifNil: [ self setPlaces: self readPlaces ].
+	^ places
 ]
 
 { #category : 'printing' }
@@ -143,6 +144,12 @@ KafkaGroup >> setAdministration: aKafkaAdministration [
 KafkaGroup >> setName: aString [
 
 	name := aString
+]
+
+{ #category : 'initialization' }
+KafkaGroup >> setPlaces: someKafkaGroupPlaces [
+
+	places := someKafkaGroupPlaces
 ]
 
 { #category : 'accessing' }

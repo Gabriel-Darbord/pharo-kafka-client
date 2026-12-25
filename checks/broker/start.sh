@@ -13,6 +13,8 @@
 #
 # The user is "ana" with the password "s3=cret", for PLAIN and for SCRAM.
 # The certificates are made here, for this container only. They are in /tmp/tls.
+#
+# When the broker ends, or is killed, it starts again with the same records.
 set -e
 
 echo "Waiting for the ports"
@@ -71,4 +73,10 @@ END
     --add-scram 'SCRAM-SHA-512=[name=ana,password="s3=cret"]'
 fi
 
-exec /opt/kafka/bin/kafka-server-start.sh /tmp/server.properties
+trap 'kill $(cat /tmp/broker.pid); exit' TERM INT
+while true; do
+  /opt/kafka/bin/kafka-server-start.sh /tmp/server.properties &
+  echo $! > /tmp/broker.pid
+  wait $! || true
+  echo "The broker ended, and starts again"
+done

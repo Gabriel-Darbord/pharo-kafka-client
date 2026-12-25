@@ -2,12 +2,15 @@
 I am a topic, as a broker described it.
 
 ```
-(administration topicNamed: 'greetings') partitions size
+topic := administration topicNamed: 'greetings'.
+topic partitions size.
+topic lastRecords: 10
 ```
 
 - id: a UUID. A topic that is deleted and made again with the same name has another one;
 - isInternal: whether Apache Kafka keeps its own data in me;
-- partitions: sorted by their number.
+- partitions: sorted by their number;
+- administration: the KafkaAdministration that I come from, nil when I come from somebody else.
 "
 Class {
 	#name : 'KafkaTopic',
@@ -17,7 +20,8 @@ Class {
 		'id',
 		'isInternal',
 		'partitions',
-		'errorCode'
+		'errorCode',
+		'administration'
 	],
 	#category : 'Kafka-Metadata',
 	#package : 'Kafka',
@@ -28,6 +32,18 @@ Class {
 KafkaTopic class >> from: aMetadataResponseTopic [
 
 	^ self new readFrom: aMetadataResponseTopic
+]
+
+{ #category : 'accessing' }
+KafkaTopic >> administration [
+
+	^ administration
+]
+
+{ #category : 'initialization' }
+KafkaTopic >> administration: aKafkaAdministration [
+
+	administration := aKafkaAdministration
 ]
 
 { #category : 'accessing' }
@@ -58,6 +74,13 @@ KafkaTopic >> keepNewerPartitionsOf: aKafkaTopic [
 			              other leaderEpoch > mine leaderEpoch
 				              ifTrue: [ other ]
 				              ifFalse: [ mine ] ]
+]
+
+{ #category : 'reading' }
+KafkaTopic >> lastRecords: count [
+	"The newest ones, sorted by their time. Only for a topic that a KafkaAdministration gave."
+
+	^ administration lastRecords: count of: name
 ]
 
 { #category : 'accessing' }
