@@ -4,6 +4,7 @@ I am a batch of records on its way to one partition.
 My promise gets the offset of my first record when the broker has confirmed me, or the error when it never will. Each KafkaDelivery knows me and the place of its record in me.
 
 - limit: how many bytes I take. Only a record that is larger than this, and that is alone in me, makes me larger;
+- isClosed: whether a record had no more room in me. From then on I take none, also when a smaller one would fit, and I do not wait for more;
 - sequence: the number of my first record in the partition, nil before I was sent for the first time. When I am sent again I keep it, so the broker sees that it has me already;
 - attempts: how often I was sent;
 - lastError: why the last attempt failed.
@@ -21,7 +22,8 @@ Class {
 		'sequence',
 		'lastError',
 		'size',
-		'limit'
+		'limit',
+		'isClosed'
 	],
 	#category : 'Kafka-Producer',
 	#package : 'Kafka',
@@ -51,6 +53,13 @@ KafkaProducerBatch >> bytes [
 	^ writer bytes
 ]
 
+{ #category : 'adding' }
+KafkaProducerBatch >> close [
+	"I take no more records."
+
+	isClosed := true
+]
+
 { #category : 'accessing' }
 KafkaProducerBatch >> count [
 
@@ -60,7 +69,7 @@ KafkaProducerBatch >> count [
 { #category : 'testing' }
 KafkaProducerBatch >> hasRoomFor: recordSize [
 
-	^ self size + recordSize <= limit
+	^ isClosed not and: [ self size + recordSize <= limit ]
 ]
 
 { #category : 'initialization' }
@@ -70,6 +79,7 @@ KafkaProducerBatch >> initialize [
 	writer := KafkaRecordBatchWriter new.
 	promise := KafkaPromise new.
 	startTime := Time millisecondClockValue.
+	isClosed := false.
 	attempts := 0
 ]
 
@@ -77,7 +87,7 @@ KafkaProducerBatch >> initialize [
 KafkaProducerBatch >> isFull [
 	"No other record can come, so there is nothing to wait for."
 
-	^ self size >= limit
+	^ isClosed or: [ self size >= limit ]
 ]
 
 { #category : 'adding' }

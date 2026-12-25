@@ -66,7 +66,7 @@ KafkaPartitionQueue >> forgetNumbers [
 
 { #category : 'private' }
 KafkaPartitionQueue >> hasFullBatch [
-	"Whether the first one that waits gets no more records. One behind it says so too."
+	"Whether the first one that waits gets no more records."
 
 	^ waiting size > 1 or: [ waiting first isFull ]
 ]
@@ -153,12 +153,14 @@ KafkaPartitionQueue >> number: aKafkaProducerBatch transactional: aBoolean [
 
 { #category : 'adding' }
 KafkaPartitionQueue >> openBatchFor: recordSize [
-	"The batch that still has room for so many bytes, or nil."
+	"The batch that still has room for so many bytes, or nil. A batch without this room is closed, because the record may go to another partition, and nothing else would tell that this one is full."
 
 	| last |
 	waiting ifEmpty: [ ^ nil ].
 	last := waiting last.
-	^ (last hasRoomFor: recordSize) ifTrue: [ last ]
+	(last hasRoomFor: recordSize) ifTrue: [ ^ last ].
+	last close.
+	^ nil
 ]
 
 { #category : 'printing' }

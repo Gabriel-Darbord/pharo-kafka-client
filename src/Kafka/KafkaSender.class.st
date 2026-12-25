@@ -334,12 +334,13 @@ KafkaSender >> obtainIdentity [
 
 { #category : 'private' }
 KafkaSender >> openBatchFor: aKafkaRecord in: aKafkaTopic size: size [
-	"nil when there is none with enough room. Then a record without a key may go to another partition."
+	"nil when there is none with enough room. Then a record without a key may go to another partition, and the full batch that it leaves behind can be sent."
 
 	| queue batch |
 	queue := self queueFor: aKafkaRecord in: aKafkaTopic.
 	(batch := queue openBatchFor: size) ifNotNil: [ ^ batch ].
 	(aKafkaRecord key isNil and: [ aKafkaRecord partition isNil and: [ queue hasWork ] ]) ifFalse: [ ^ nil ].
+	wakeup signal.
 	partitioner forgetChoiceIn: aKafkaTopic name.
 	^ (self queueFor: aKafkaRecord in: aKafkaTopic) openBatchFor: size
 ]

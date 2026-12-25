@@ -88,6 +88,19 @@ KafkaProducerTest >> testBatchesBySize [
 ]
 
 { #category : 'tests' }
+KafkaProducerTest >> testBatchesBySizeWithoutKey [
+	"The record that has no more room goes to another partition. The batch that it leaves behind goes at once all the same."
+
+	| deliveries |
+	producer
+		linger: 1 hour;
+		batchSize: 1000.
+	deliveries := (1 to: 30) collect: [ :each | producer send: (String new: 400 withAll: $a) to: 'fruits' ].
+	self assert: [ (deliveries first: 28) allSatisfy: [ :each | each isDone ] ] becomesTrueWithin: 5 seconds.
+	self deny: deliveries last isDone
+]
+
+{ #category : 'tests' }
 KafkaProducerTest >> testBatchesByTime [
 
 	producer linger: 100 milliSeconds.
