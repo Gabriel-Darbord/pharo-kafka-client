@@ -155,6 +155,13 @@ KafkaConnection >> initialize [
 	closesWhenIdle := false
 ]
 
+{ #category : 'private - reading' }
+KafkaConnection >> isAlertOfTLS: aByteArray [
+	"What a listener with TLS says to a client without it: the type 21, then the version 3 of TLS."
+
+	^ aByteArray first = 21 and: [ aByteArray second = 3 ]
+]
+
 { #category : 'testing' }
 KafkaConnection >> isOpen [
 
@@ -191,9 +198,12 @@ KafkaConnection >> levelOf: aFeature [
 KafkaConnection >> nextFrame [
 	"The size is refused before anything is made for it."
 
-	| size |
-	size := (KafkaReader on: (self receive: 4)) int32.
+	| start size |
+	start := self receive: 4.
+	size := (KafkaReader on: start) int32.
 	(size between: 4 and: settings maximumResponseSize) ifFalse: [
+			(self isAlertOfTLS: start) ifTrue: [
+				KafkaNotSupported signal: ('The {1} speaks TLS, and the settings do not say so' format: { broker }) ].
 			KafkaDamagedData signal: ('The {1} announces an answer of {2} bytes. The limit is {3}' format: {
 						 broker.
 						 size.

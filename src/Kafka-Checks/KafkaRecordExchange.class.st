@@ -17,8 +17,9 @@ Class {
 		'problems',
 		'lines'
 	],
-	#category : 'Kafka-Checks',
-	#package : 'Kafka-Checks'
+	#category : 'Kafka-Checks-Records',
+	#package : 'Kafka-Checks',
+	#tag : 'Records'
 }
 
 { #category : 'private' }

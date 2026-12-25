@@ -213,3 +213,12 @@ KafkaSettings >> tls: anObject [
 
 	tls := anObject
 ]
+
+{ #category : 'security' }
+KafkaSettings >> useTLS [
+	"Protects every connection. Answers a KafkaTLS, which says whom to trust. It is in the package Kafka-TLS, which I do not need otherwise."
+
+	^ tls := (self class environment
+		          at: #KafkaTLS
+		          ifAbsent: [ KafkaNotSupported signal: 'TLS needs the package Kafka-TLS. Load the group TLS of the baseline' ]) new
+]

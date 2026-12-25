@@ -37,6 +37,7 @@ BaselineOfKafka >> groups: spec [
 		group: 'Core' with: #( 'Kafka' );
 		group: 'Zstandard' with: #( 'Core' 'Kafka-Zstandard' );
 		group: 'LZ4' with: #( 'Core' 'Kafka-LZ4' );
+		group: 'TLS' with: #( 'Core' 'Kafka-TLS' );
 		group: 'Generator' with: #( 'Core' 'Kafka-Generator' );
 		group: 'Tests' with: #( 'Generator' 'Kafka-Checks' 'Kafka-Tests' );
 		group: 'Compression-Tests' with: #( 'Tests' 'Zstandard' 'LZ4' 'Kafka-Compression-Tests' );
@@ -52,6 +53,7 @@ BaselineOfKafka >> packages: spec [
 		package: 'Kafka' with: [ spec requires: #( 'Kafka-Messages' ) ];
 		package: 'Kafka-Zstandard' with: [ spec requires: #( 'Kafka' 'LibZstd' ) ];
 		package: 'Kafka-LZ4' with: [ spec requires: #( 'Kafka' 'LZ4Tools' ) ];
+		package: 'Kafka-TLS' with: [ spec requires: #( 'Kafka' 'HTTP2' ) ];
 		package: 'Kafka-Generator' with: [ spec requires: #( 'Kafka-Messages' ) ];
 		package: 'Kafka-Checks' with: [ spec requires: #( 'Kafka' 'Kafka-Generator' ) ];
 		package: 'Kafka-Tests' with: [ spec requires: #( 'Kafka-Checks' ) ];
@@ -64,5 +66,9 @@ BaselineOfKafka >> projects: spec [
 	spec
 		baseline: 'LibZstd'
 		with: [ spec repository: 'github://Gabriel-Darbord/pharo-zstd:8694275a502cd8f2222bea820dc93183b50d9f9b/src' ];
-		baseline: 'LZ4Tools' with: [ spec repository: 'github://svenvc/pharo-lz4-tools:6d87d83ac6b9b649d47e0855e86964eeeb07b306' ]
+		baseline: 'LZ4Tools' with: [ spec repository: 'github://svenvc/pharo-lz4-tools:6d87d83ac6b9b649d47e0855e86964eeeb07b306' ];
+		baseline: 'HTTP2' with: [
+				spec
+					repository: 'github://Gabriel-Darbord/pharo-http2:363aba731fe6a1ccee571614ea34c09fcf082b09/src';
+					loads: 'HTTP2-TLS' ]
 ]
