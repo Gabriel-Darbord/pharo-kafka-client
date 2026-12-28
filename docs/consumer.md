@@ -78,6 +78,13 @@ reader close.
   the broker cannot read is a `KafkaServerError` with the name `'INVALID_REGULAR_EXPRESSION'`.
 - The broker looks for new topics from time to time, so a topic that is created can wait some
   seconds or minutes for its first reader. A new topic begins as `startsAt:` says it.
+- The topics in which Apache Kafka keeps its own data, such as `__consumer_offsets`, are left
+  out, also with the pattern `'.*'`. To read one, give its name with `topics:`. The broker does
+  not leave them out: it still shares their partitions among the members, and so one member can
+  get more of the other partitions than the next one. A pattern that does not fit these names
+  prevents this, for example `'[^_].*'`.
+- A topic can be deleted while it is read. The consumer goes on with the others. It does not
+  wait to commit its place in the topic that is gone.
 - Only a group can have a pattern. Alone, choose the names with the administration:
   `administration topics select: [ :each | each name beginsWith: 'news-' ]`.
 
@@ -224,6 +231,10 @@ In rare cases the new leader does not know where the log was cut. Then `#earlies
 A group keeps with its place what is needed to compare it. So the consumer also notices it when
 nobody read while the log was cut. After a `seek` to an offset there is nothing to compare until
 the next record is read.
+
+A broker can be behind the others for a moment, and not know yet the leader that the group has
+read from. Then no log was cut. The consumer waits until the broker knows this leader, and goes
+on at its place.
 
 ```smalltalk
 consumer closeForGood.

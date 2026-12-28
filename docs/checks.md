@@ -57,6 +57,8 @@ key must be the one that Pharo chooses, and the order in each partition must be 
 - `KafkaUncleanLeaderTest` has a broker elected that lacks the last ten records, and writes
   others in their place. Consumers in Pharo and in Java have read them. Both must name the same
   offset as the place of the cut, and go on with the same record.
+- `KafkaPausedBrokerTest` asks an old leader that does not know the new one, because the other
+  brokers are paused. No log was cut, so the consumer must wait and go on at its place.
 - `KafkaMixedGroupTest` reads one topic with consumers in Pharo and in Java, with the new
   protocol of groups and with the classic one. They come, leave, and are killed. Each record
   must be read. One may be read twice only as [Read records](consumer.md#which-records-can-come-twice)

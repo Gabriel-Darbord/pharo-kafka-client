@@ -12,6 +12,7 @@ I answer the question about versions by myself, with the versions that the clien
 
 - answers: from the class of a request to a block with the request and the version. The block answers the response, or nil to stay silent;
 - requests: all the requests that came, the oldest first;
+- ids: from the name of a topic to its id;
 - mangler: changes the bytes of an answer before they leave, nil when they stay as they are.
 "
 Class {
@@ -24,7 +25,8 @@ Class {
 		'requests',
 		'connections',
 		'guard',
-		'mangler'
+		'mangler',
+		'ids'
 	],
 	#category : 'Kafka-Tests-Broker',
 	#package : 'Kafka-Tests',
@@ -99,11 +101,13 @@ KafkaFakeBroker >> feature: aString level: anInteger [
 
 { #category : 'answering' }
 KafkaFakeBroker >> idOf: aTopicName [
-	"Always the same for the same name."
+	"Always the same for the same name, until #renewIdOf:."
 
-	^ UUID new
-		  uuidData: (aTopicName utf8Encoded , (ByteArray new: 16 withAll: 1) first: 16);
-		  yourself
+	^ guard critical: [
+			  ids at: aTopicName ifAbsentPut: [
+					  UUID new
+						  uuidData: (aTopicName utf8Encoded , (ByteArray new: 16 withAll: 1) first: 16);
+						  yourself ] ]
 ]
 
 { #category : 'initialization' }
@@ -114,6 +118,7 @@ KafkaFakeBroker >> initialize [
 	answers := Dictionary new.
 	requests := OrderedCollection new.
 	connections := OrderedCollection new.
+	ids := Dictionary new.
 	self
 		on: KafkaApiVersionsRequest
 		do: [ :request :version | self allVersions ]
@@ -137,6 +142,7 @@ KafkaFakeBroker >> mangle: aBlock [
 
 { #category : 'answering' }
 KafkaFakeBroker >> metadataOf: names partitions: count [
+	"The names of the topics that Apache Kafka has for itself begin with two underscores."
 
 	| response |
 	response := KafkaMetadataResponse new.
@@ -150,6 +156,7 @@ KafkaFakeBroker >> metadataOf: names partitions: count [
 					 KafkaMetadataResponseTopic new
 						 name: name;
 						 topicId: (self idOf: name);
+						 isInternal: (name beginsWith: '__');
 						 partitions: ((0 to: count - 1) collect: [ :index |
 										  KafkaMetadataResponsePartition new
 											  partitionIndex: index;
@@ -193,6 +200,13 @@ KafkaFakeBroker >> receive: count from: aTransport [
 					aTransport isOpen ifFalse: [ ^ nil ].
 					aTransport waitForInput: 100 ] ].
 	^ bytes
+]
+
+{ #category : 'answering' }
+KafkaFakeBroker >> renewIdOf: aTopicName [
+	"As when a topic is deleted and made again."
+
+	guard critical: [ ids at: aTopicName put: UUID new ]
 ]
 
 { #category : 'accessing' }

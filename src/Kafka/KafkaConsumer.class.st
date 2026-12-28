@@ -88,7 +88,7 @@ KafkaConsumer class >> on: aString group: groupId topics: names [
 
 { #category : 'instance creation' }
 KafkaConsumer class >> on: aString group: groupId topicsMatching: aPattern [
-	"All topics whose whole name matches, also those that are created later. The broker compares them, so the pattern is a regular expression of RE2, as in 'news-.*'."
+	"All topics whose whole name matches, also those that are created later. The broker compares them, so the pattern is a regular expression of RE2, as in 'news-.*'. The topics in which Apache Kafka keeps its own data are left out."
 
 	^ self new
 		  setCluster: (KafkaCluster on: aString) group: groupId topicsMatching: aPattern;
@@ -134,19 +134,32 @@ KafkaConsumer >> assignment [
 
 { #category : 'private' }
 KafkaConsumer >> checkPlaces [
-	"A broker can become a leader without the last records. Then they are lost, and others get their offsets. So before I ask a new leader for records I compare its log with my place, as the Java client does. Records that are here already are asked for again, because the new leader may not have them.
+	"A broker can become a leader without the last records. Then they are lost, and others get their offsets. So before I ask a new leader for records I compare its log with my place, as the Java client does.
+
+The group can have read from a leader that my metadata do not have yet, because the broker that sent them is behind. Then no log was cut, and the leader that I know cannot compare my place. This is UNKNOWN_LEADER_EPOCH, as a broker would say it: I ask for newer metadata, and the partition waits for them.
 
 While the block of #do: has a record, my place is not up to date. Then I wait."
 
 	record ifNotNil: [ ^ self ].
 	self tryNowOrLater: [
-			| metadata waiting |
+			| metadata waiting early |
 			metadata := cluster knownMetadata.
 			waiting := fetcher partitionsToCheckIn: metadata.
-			waiting ifNotEmpty: [ comparisons := comparisons + 1 ].
-			waiting do: [ :each | fetcher restart: each ].
-			self comparePlacesOf: (waiting select: [ :each | each knowsLeaderEpoch ]) in: metadata.
-			fetcher noteChecked: waiting in: metadata ]
+			early := waiting select: [ :each | each isNewerThan: metadata ].
+			self checkPlacesOf: (waiting copyWithoutAll: early) in: metadata.
+			early ifNotEmpty: [
+					cluster forgetMetadata.
+					KafkaServerError signalCode: 75 ] ]
+]
+
+{ #category : 'private' }
+KafkaConsumer >> checkPlacesOf: somePartitions in: aKafkaMetadata [
+	"Records that are here already are asked for again, because the new leader may not have them."
+
+	somePartitions ifNotEmpty: [ comparisons := comparisons + 1 ].
+	somePartitions do: [ :each | fetcher restart: each ].
+	self comparePlacesOf: (somePartitions select: [ :each | each knowsLeaderEpoch ]) in: aKafkaMetadata.
+	fetcher noteChecked: somePartitions in: aKafkaMetadata
 ]
 
 { #category : 'closing' }
@@ -208,8 +221,11 @@ KafkaConsumer >> commitFromTimeToTime [
 KafkaConsumer >> commitIfPossible [
 	"When it does not work, the records are read again by whoever gets the partition."
 
+	| offsets |
 	isCollecting ifTrue: [ ^ self ].
-	[ self commitOffsets ]
+	offsets := self offsetsToCommit.
+	offsets isEmpty ifTrue: [ ^ self ].
+	[ assignment commitLast: offsets ]
 		on: KafkaError
 		do: [ :error | error return ]
 ]

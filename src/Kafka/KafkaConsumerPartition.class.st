@@ -14,6 +14,7 @@ consumer partitions collect: [ :each | each -> each lag ]
 - highWatermark: the offset after the last record that can be read;
 - leaderEpoch: which leader wrote the last record before my position, -1 when nobody knows;
 - checkedEpoch: the leader that has the records up to my position, as far as I know. It is nil when nobody has asked. Only this leader is asked for records;
+- topicId: of the topic when a leader was last checked, nil before that. A topic that is made again counts its leaders from 0;
 - servedAt: when the broker last sent me something. Those who wait the longest are asked for first.
 "
 Class {
@@ -30,7 +31,8 @@ Class {
 		'highWatermark',
 		'leaderEpoch',
 		'servedAt',
-		'checkedEpoch'
+		'checkedEpoch',
+		'topicId'
 	],
 	#category : 'Kafka-Consumer',
 	#package : 'Kafka',
@@ -63,12 +65,6 @@ KafkaConsumerPartition >> beginFetch [
 KafkaConsumerPartition >> checkedEpoch [
 
 	^ checkedEpoch
-]
-
-{ #category : 'accessing' }
-KafkaConsumerPartition >> checkedEpoch: anInteger [
-
-	checkedEpoch := anInteger
 ]
 
 { #category : 'fetching' }
@@ -142,6 +138,15 @@ KafkaConsumerPartition >> isFetchableAt: milliseconds [
 ]
 
 { #category : 'testing' }
+KafkaConsumerPartition >> isNewerThan: aKafkaMetadata [
+	"Whether the metadata do not know yet the leader that wrote the last record before my position. They come from a broker that is behind."
+
+	| epoch |
+	epoch := aKafkaMetadata leaderEpochOf: partition in: topic.
+	^ epoch isNotNil and: [ leaderEpoch > epoch and: [ topicId isNil or: [ topicId = (aKafkaMetadata topicNamed: topic) id ] ] ]
+]
+
+{ #category : 'testing' }
 KafkaConsumerPartition >> isOutOfRange [
 
 	^ isOutOfRange
@@ -201,6 +206,13 @@ KafkaConsumerPartition >> nextFetchTime [
 	"In milliseconds, nil when I have enough or do not know my place."
 
 	^ self wantsRecords ifTrue: [ retryTime ]
+]
+
+{ #category : 'moving' }
+KafkaConsumerPartition >> noteCheckedIn: aKafkaMetadata [
+
+	checkedEpoch := aKafkaMetadata leaderEpochOf: partition in: topic.
+	topicId := (aKafkaMetadata topicNamed: topic) id
 ]
 
 { #category : 'accessing' }

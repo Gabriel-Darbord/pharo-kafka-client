@@ -186,11 +186,11 @@ KafkaFetcher >> nextRecord [
 
 { #category : 'reading' }
 KafkaFetcher >> noteChecked: somePartitions in: aKafkaMetadata [
-	"The leaders have the records before these places, so they can be asked for more."
+	"The leaders have the records before these places, so they can be asked for more. While a partition is ahead of the metadata, there is still something to check."
 
 	guard critical: [
-			somePartitions do: [ :each | each checkedEpoch: (aKafkaMetadata leaderEpochOf: each partition in: each topic) ].
-			checkedMetadata := aKafkaMetadata ].
+			somePartitions do: [ :each | each noteCheckedIn: aKafkaMetadata ].
+			checkedMetadata := (partitions anySatisfy: [ :each | each isNewerThan: aKafkaMetadata ]) ifFalse: [ aKafkaMetadata ] ].
 	wakeup signal
 ]
 

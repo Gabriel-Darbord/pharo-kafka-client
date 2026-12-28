@@ -113,6 +113,15 @@ KafkaFakeTopics >> bytesFrom: offset at: aPlace to: end [
 		  all first: (all size min: (first max: limit)) ]
 ]
 
+{ #category : 'settings' }
+KafkaFakeTopics >> createAgain: aTopicName [
+	"With the same name, another id, no records, and a first leader."
+
+	self delete: aTopicName.
+	broker renewIdOf: aTopicName.
+	guard critical: [ names := names copyWith: aTopicName ]
+]
+
 { #category : 'leaders' }
 KafkaFakeTopics >> cut: aString at: index to: offset [
 	"As when a broker that was behind becomes the leader. I cut between batches only."
@@ -122,6 +131,17 @@ KafkaFakeTopics >> cut: aString at: index to: offset [
 			place := aString -> index.
 			batches at: place put: ((batches at: place) select: [ :each | each second <= offset ]) asOrderedCollection ].
 	self elect: aString at: index
+]
+
+{ #category : 'settings' }
+KafkaFakeTopics >> delete: aTopicName [
+
+	guard critical: [
+			names := names copyWithout: aTopicName.
+			{
+				batches.
+				starts.
+				epochs } do: [ :each | (each keys select: [ :place | place key = aTopicName ]) do: [ :place | each removeKey: place ] ] ]
 ]
 
 { #category : 'settings' }
@@ -199,25 +219,48 @@ KafkaFakeTopics >> epochOf: aPlace [
 	^ epochs at: aPlace ifAbsent: [ 0 ]
 ]
 
+{ #category : 'leaders' }
+KafkaFakeTopics >> fallBehind: aString at: index [
+	"As a broker that does not know the last election yet. After the next #elect:at: it does."
+
+	guard critical: [
+			| place |
+			place := aString -> index.
+			epochs at: place put: (self epochOf: place) - 1 ]
+]
+
 { #category : 'answering' }
 KafkaFakeTopics >> fetch: aFetchRequest [
 	"A real broker waits when it has nothing new. I wait less."
 
 	| response |
 	response := KafkaFetchResponse new.
-	response responses: (guard critical: [
-				 aFetchRequest topics collect: [ :topic |
-						 | name |
-						 name := names detect: [ :each | (broker idOf: each) = topic topicId ].
-						 KafkaFetchResponseFetchableTopic new
-							 topic: name;
-							 topicId: topic topicId;
-							 partitions:
-								 (topic partitions collect: [ :each | self partition: each at: name -> each partition level: aFetchRequest isolationLevel ]);
-							 yourself ] ]).
+	response responses:
+		(guard critical: [ aFetchRequest topics collect: [ :topic | self fetch: topic level: aFetchRequest isolationLevel ] ]).
 	(response responses allSatisfy: [ :topic | topic partitions allSatisfy: [ :each | each records isEmpty ] ]) ifTrue: [
 		(aFetchRequest maxWaitMs min: 20) milliSeconds wait ].
 	^ response
+]
+
+{ #category : 'answering' }
+KafkaFakeTopics >> fetch: aFetchTopic level: isolationLevel [
+	"100 says that there is no topic with this id."
+
+	| name |
+	name := names detect: [ :each | (broker idOf: each) = aFetchTopic topicId ] ifNone: [ nil ].
+	^ KafkaFetchResponseFetchableTopic new
+		  topic: (name ifNil: [ '' ]);
+		  topicId: aFetchTopic topicId;
+		  partitions: (aFetchTopic partitions collect: [ :each |
+						   name
+							   ifNil: [
+									   KafkaFetchResponsePartitionData new
+										   partitionIndex: each partition;
+										   errorCode: 100;
+										   records: #[  ];
+										   yourself ]
+							   ifNotNil: [ self partition: each at: name -> each partition level: isolationLevel ] ]);
+		  yourself
 ]
 
 { #category : 'initialization' }

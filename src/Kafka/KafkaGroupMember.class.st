@@ -89,18 +89,8 @@ KafkaGroupMember >> beat [
 
 { #category : 'offsets' }
 KafkaGroupMember >> commit: someKafkaConsumedOffsets [
-	"When the coordinator has just given me another epoch, I wait for it."
 
-	| start |
-	guard critical: [ toCommit := KafkaConsumedOffsets new ].
-	start := incarnation.
-	cluster retry: [
-			start = incarnation ifFalse: [ KafkaServerError signalCode: 25 ].
-			[ self commitOnce: someKafkaConsumedOffsets ]
-				on: KafkaServerError
-				do: [ :error |
-						error isMemberEpochStale ifTrue: [ wakeup signal ].
-						error pass ] ]
+	self retryCommit: [ self commitOnce: someKafkaConsumedOffsets errorCode: [ :answer | KafkaConsumedOffsets firstErrorIn: answer ] ]
 ]
 
 { #category : 'committing' }
@@ -121,8 +111,19 @@ KafkaGroupMember >> commit: someKafkaConsumedOffsets through: aKafkaSender [
 		of: groupId
 ]
 
+{ #category : 'offsets' }
+KafkaGroupMember >> commitLast: someKafkaConsumedOffsets [
+	"UNKNOWN_TOPIC_OR_PARTITION and UNKNOWN_TOPIC_ID can go away when a topic is new. Here the topic was read, so it is gone, and its place with it. The Java client does not wait for it either. The coordinator takes the places of the other topics in the same request."
+
+	self retryCommit: [
+			| offsets |
+			offsets := someKafkaConsumedOffsets onlyTopicsIn: cluster knownMetadata.
+			offsets isEmpty ifFalse: [
+				self commitOnce: offsets errorCode: [ :answer | KafkaConsumedOffsets firstErrorIn: answer except: #( 3 100 ) ] ] ]
+]
+
 { #category : 'private' }
-KafkaGroupMember >> commitOnce: someKafkaConsumedOffsets [
+KafkaGroupMember >> commitOnce: someKafkaConsumedOffsets errorCode: aBlock [
 
 	| request |
 	request := self
@@ -135,7 +136,7 @@ KafkaGroupMember >> commitOnce: someKafkaConsumedOffsets [
 		askCoordinatorOf: groupId
 		type: 0
 		request: request
-		errorCode: [ :answer | KafkaConsumedOffsets firstErrorIn: answer ].
+		errorCode: aBlock.
 	guard critical: [ committed addAll: someKafkaConsumedOffsets ]
 ]
 
@@ -157,7 +158,7 @@ KafkaGroupMember >> commitWaiting [
 			           toCommit := KafkaConsumedOffsets new.
 			           all ].
 	(offsets isEmpty or: [ epoch < 1 ]) ifTrue: [ ^ self ].
-	[ self commitOnce: offsets ]
+	[ self commitOnce: offsets errorCode: [ :answer | KafkaConsumedOffsets firstErrorIn: answer ] ]
 		on: KafkaError
 		do: [ :error | error isMemberLost ifTrue: [ self takeFailure: error ] ]
 ]
@@ -446,6 +447,16 @@ KafkaGroupMember >> owns: somePartitions incarnation: anInteger [
 	wakeup signal
 ]
 
+{ #category : 'private' }
+KafkaGroupMember >> partitionsOf: anAssignedTopic in: aKafkaMetadata [
+	"A pattern does not mean the topics in which Apache Kafka keeps its own data. Each commit writes a record to one of them, so a consumer that reads it would commit again, without end. The coordinator does not leave them out."
+
+	| topic |
+	topic := aKafkaMetadata topicNamed: (aKafkaMetadata nameOfTopic: anAssignedTopic topicId ifAbsent: [ nil ]).
+	(pattern isNotNil and: [ topic isInternal ]) ifTrue: [ ^ #(  ) ].
+	^ anAssignedTopic partitions collect: [ :index | topic name -> index ]
+]
+
 { #category : 'accessing' }
 KafkaGroupMember >> pattern: aString [
 
@@ -456,6 +467,22 @@ KafkaGroupMember >> pattern: aString [
 KafkaGroupMember >> pollInterval: aDuration [
 
 	pollInterval := aDuration
+]
+
+{ #category : 'private' }
+KafkaGroupMember >> retryCommit: aBlock [
+	"When the coordinator has just given me another epoch, I wait for it."
+
+	| start |
+	guard critical: [ toCommit := KafkaConsumedOffsets new ].
+	start := incarnation.
+	cluster retry: [
+			start = incarnation ifFalse: [ KafkaServerError signalCode: 25 ].
+			aBlock
+				on: KafkaServerError
+				do: [ :error |
+						error isMemberEpochStale ifTrue: [ wakeup signal ].
+						error pass ] ]
 ]
 
 { #category : 'running' }
@@ -512,12 +539,7 @@ KafkaGroupMember >> takeAssigned [
 	assigned ifNil: [ ^ self ].
 	metadata := self metadataWithAssigned.
 	known := assigned select: [ :each | self isKnown: each topicId in: metadata ].
-	new := known
-		       flatCollect: [ :each |
-				       | name |
-				       name := metadata nameOfTopic: each topicId ifAbsent: [ nil ].
-				       each partitions collect: [ :index | name -> index ] ]
-		       as: Array.
+	new := known flatCollect: [ :each | self partitionsOf: each in: metadata ] as: Array.
 	known size = assigned size ifTrue: [ assigned := nil ].
 	(new size = partitions size and: [ new includesAll: partitions ]) ifTrue: [ ^ self ].
 	partitions := new.

@@ -15,6 +15,34 @@ Class {
 }
 
 { #category : 'helping' }
+KafkaGroupTest >> checkDeletedTopic: aBlock [
+	"A record of each topic is read, and none is committed when one of the topics is deleted. The block runs between that and the news for the consumer."
+
+	| time |
+	group assign: {
+			('fruits' -> 0).
+			('nuts' -> 1) }.
+	topics
+		add: #( 'pear' ) to: 'fruits' at: 0;
+		add: #( 'walnut' ) to: 'nuts' at: 1.
+	consumer commitInterval: 1 hour.
+	self assert: (self read: 2) sorted equals: #( 'pear' 'walnut' ).
+	topics delete: 'nuts'.
+	aBlock value.
+	group delete: 'nuts'.
+	topics add: #( 'apple' ) to: 'fruits' at: 0.
+	time := [ self assert: (self read: 1) equals: #( 'apple' ) ] timeToRun.
+	self
+		assert: [
+				consumer nextWithin: 0 seconds.
+				consumer partitions size = 1 ]
+		becomesTrueWithin: 1 second.
+	self assert: (group offsetAt: 'fruits' -> 0) >= 1.
+	self assert: (group offsetAt: 'nuts' -> 1) isNil.
+	self assert: time < 1 second
+]
+
+{ #category : 'helping' }
 KafkaGroupTest >> heartbeats [
 
 	^ broker requestsOf: KafkaConsumerGroupHeartbeatRequest
@@ -253,6 +281,20 @@ KafkaGroupTest >> testCoordinatorIsAwayForSomeTime [
 	self assert: (self read: 1) equals: #( 'pear' )
 ]
 
+{ #category : 'tests - commits' }
+KafkaGroupTest >> testDeletedTopicIsNotCommitted [
+	"The coordinator does not know the topic any more. The other one is committed, and nobody waits."
+
+	self checkDeletedTopic: [ ]
+]
+
+{ #category : 'tests - commits' }
+KafkaGroupTest >> testDeletedTopicThatTheConsumerKnowsOf [
+	"New metadata do not have the topic any more, so it has no id for the coordinator."
+
+	self checkDeletedTopic: [ consumer cluster refreshMetadata ]
+]
+
 { #category : 'tests' }
 KafkaGroupTest >> testFirstReaderStartsAtTheBeginning [
 
@@ -280,6 +322,18 @@ KafkaGroupTest >> testGoesOnAtTheCommittedPlace [
 	topics add: #( 'pear' 'apple' 'plum' ) to: 'fruits' at: 0.
 	group offsetAt: 'fruits' -> 0 put: 2.
 	self assert: (self read: 1) equals: #( 'plum' )
+]
+
+{ #category : 'tests' }
+KafkaGroupTest >> testInternalTopicByName [
+	"The user wants it."
+
+	topics := KafkaFakeTopics on: broker topics: #( '__consumer_offsets' ) partitions: 1.
+	group := KafkaFakeGroup on: broker topics: #( '__consumer_offsets' ).
+	group assign: { ('__consumer_offsets' -> 0) }.
+	topics add: #( 'place' ) to: '__consumer_offsets' at: 0.
+	consumer := self prepare: (KafkaConsumer on: broker address group: 'readers' topics: #( '__consumer_offsets' )).
+	self assert: (self read: 1) equals: #( 'place' )
 ]
 
 { #category : 'tests - lasting members' }
@@ -419,6 +473,24 @@ KafkaGroupTest >> testPatternForgetsTopics [
 				consumer cluster refreshMetadata.
 				consumer cluster knownMetadata topics keys asArray = #( 'nuts' ) ]
 		becomesTrueWithin: 3 seconds
+]
+
+{ #category : 'tests - patterns' }
+KafkaGroupTest >> testPatternLeavesOutInternalTopics [
+	"Each commit writes a record there. A consumer that reads it would commit again, without end."
+
+	topics := KafkaFakeTopics on: broker topics: #( 'fruits' '__consumer_offsets' ) partitions: 2.
+	group := KafkaFakeGroup on: broker topics: #( 'fruits' '__consumer_offsets' ).
+	group assign: {
+			('__consumer_offsets' -> 0).
+			('fruits' -> 0) }.
+	topics
+		add: #( 'place' ) to: '__consumer_offsets' at: 0;
+		add: #( 'pear' ) to: 'fruits' at: 0.
+	consumer := self newConsumerMatching: '.*'.
+	self assert: (self read: 1) equals: #( 'pear' ).
+	self assert: (consumer partitions collect: [ :each | each key ]) equals: { ('fruits' -> 0) }.
+	self assert: (consumer nextWithin: 100 milliSeconds) isNil
 ]
 
 { #category : 'tests - patterns' }

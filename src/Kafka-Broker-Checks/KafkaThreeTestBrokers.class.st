@@ -21,6 +21,12 @@ KafkaThreeTestBrokers >> address [
 	^ ', ' join: (self listeners keys collect: [ :each | self addressOf: each ])
 ]
 
+{ #category : 'operations' }
+KafkaThreeTestBrokers >> addressOfBroker: anInteger [
+
+	^ self addressOf: 'BROKER' , anInteger asString
+]
+
 { #category : 'private' }
 KafkaThreeTestBrokers >> brokers [
 
@@ -53,6 +59,19 @@ KafkaThreeTestBrokers >> listeners [
 		  ('BROKER1' -> 19092).
 		  ('BROKER2' -> 19093).
 		  ('BROKER3' -> 19094) } asOrderedDictionary
+]
+
+{ #category : 'operations' }
+KafkaThreeTestBrokers >> pause: anInteger [
+	"It hears and says nothing until #resume:, and then it does not know what happened meanwhile."
+
+	self run: ('kill -STOP $(cat /tmp/broker-{1}.pid)' format: { anInteger })
+]
+
+{ #category : 'operations' }
+KafkaThreeTestBrokers >> resume: anInteger [
+
+	self run: ('kill -CONT $(cat /tmp/broker-{1}.pid)' format: { anInteger })
 ]
 
 { #category : 'accessing' }

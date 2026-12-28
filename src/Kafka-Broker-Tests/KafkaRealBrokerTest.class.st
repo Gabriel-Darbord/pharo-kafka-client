@@ -68,6 +68,26 @@ KafkaRealBrokerTest >> testMembersShareThePartitions [
 ]
 
 { #category : 'tests' }
+KafkaRealBrokerTest >> testPatternLeavesOutInternalTopics [
+	"The coordinator gives them to the consumer. The answer about the groups shows it."
+
+	| consumer first |
+	self producer
+		send: 'greeting' to: topic;
+		flush.
+	first := self consumerIn: topic , '-first'.
+	self assert: first next valueString equals: 'greeting'.
+	first close.
+	consumer := self closeAfterwards:
+		            (KafkaConsumer on: self broker address group: topic topicsMatching: '__consumer_offsets|' , topic).
+	self assert: consumer next valueString equals: 'greeting'.
+	self waitUntil: [
+			self assert: (consumer nextWithin: 100 milliSeconds) isNil.
+			(self administration groupNamed: topic) members first partitions anySatisfy: [ :each | each key = '__consumer_offsets' ] ].
+	self assert: (consumer partitions collect: [ :each | each topic ]) asSet asArray equals: { topic }
+]
+
+{ #category : 'tests' }
 KafkaRealBrokerTest >> testPharoReadsWhatJavaWrites [
 
 	| records |
@@ -174,6 +194,35 @@ KafkaRealBrokerTest >> testTopicGrows [
 		alone.
 		member } do: [ :each |
 		self waitUntil: [ (each nextWithin: 100 milliSeconds) ifNil: [ false ] ifNotNil: [ :record | record valueString = 'after' ] ] ]
+]
+
+{ #category : 'tests' }
+KafkaRealBrokerTest >> testTopicOfAPatternIsDeleted [
+	"A record of it is read and not committed. The other topic is read on, and nobody waits for the one that is gone."
+
+	| names administration producer consumer longest |
+	names := #( 1 2 ) collect: [ :each |
+			         '{1}-p-{2}' format: {
+					         topic.
+					         each } ].
+	administration := self administration.
+	producer := self producer.
+	names do: [ :each |
+			administration createTopic: each partitions: 1.
+			producer send: 'first' to: each ].
+	producer flush.
+	consumer := self closeAfterwards: (KafkaConsumer on: self broker address group: topic topicsMatching: topic , '-p-.*').
+	consumer commitInterval: 1 hour.
+	2 timesRepeat: [ consumer next ].
+	administration deleteTopic: names last.
+	longest := 0 seconds.
+	self waitUntil: [
+			producer send: 'more' to: names first.
+			longest := longest max: [ consumer nextWithin: 200 milliSeconds ] timeToRun.
+			(consumer partitions collect: [ :each | each topic ]) asArray = { names first } ].
+	producer send: 'last' to: names first.
+	self waitUntil: [ (consumer nextWithin: 100 milliSeconds) ifNil: [ false ] ifNotNil: [ :record | record valueString = 'last' ] ].
+	self assert: longest < 10 seconds
 ]
 
 { #category : 'tests' }
