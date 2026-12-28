@@ -7,7 +7,7 @@ The blocks of a page that are marked smalltalk run one after the other, and shar
 
 I compare it with the printed value.
 
-The pages say 'localhost:9092'. I put the address of the KafkaTestBroker in its place.
+The pages say 'localhost:9092' and 'localhost:8081'. I put the addresses of the KafkaTestBroker and of the KafkaTestRegistry in their place.
 "
 Class {
 	#name : 'KafkaDocumentationTest',
@@ -20,7 +20,9 @@ Class {
 { #category : 'accessing' }
 KafkaDocumentationTest class >> resources [
 
-	^ { KafkaTestBroker }
+	^ {
+		  KafkaTestBroker.
+		  KafkaTestRegistry }
 ]
 
 { #category : 'accessing' }
@@ -52,6 +54,7 @@ KafkaDocumentationTest >> resultsIn: aFileReference [
 	| code |
 	code := String streamContents: [ :stream | stream << '.' << String cr << (String cr join: (self examplesIn: aFileReference)) ].
 	code := code copyReplaceAll: 'localhost:9092' with: KafkaTestBroker current address.
+	code := code copyReplaceAll: 'localhost:8081' with: KafkaTestRegistry current address.
 	^ [ self class compiler evaluate: (self scriptFor: code) ]
 		  on: Error
 		  do: [ :error |

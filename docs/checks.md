@@ -7,7 +7,7 @@ other side is another program wherever that is possible.
 | --- | --- | --- |
 | `Kafka-Tests`, `Kafka-Inspector-Tests` | nothing | each part by itself, against a broker that is played in Pharo and can answer wrongly |
 | `Kafka-Compression-Tests` | the library of zstandard | records that are packed with zstandard, LZ4 and Snappy |
-| `Kafka-Broker-Tests` | Docker | each kind of client with a real broker, TLS, passwords, and the examples of these pages |
+| `Kafka-Broker-Tests` | Docker | each kind of client with a real broker, TLS, passwords, and the examples of these pages, also with a schema registry |
 | `Kafka-Broker-Checks` | Docker, and some minutes | the long checks below |
 
 GitHub runs the first three on each version of Pharo, and the last one on Pharo 14.

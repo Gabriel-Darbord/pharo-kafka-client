@@ -101,6 +101,7 @@ KafkaTestBroker >> newContainer [
 		       to: '/tmp/start.sh' mode: 8r755;
 		       entrypoint: #( '/tmp/start.sh' );
 		       command: #(  );
+		       exposePort: 8081;
 		       waitForLog: 'Waiting for the ports';
 		       yourself.
 	self listeners do: [ :each | new exposePort: each ].
@@ -116,6 +117,13 @@ KafkaTestBroker >> prepareContainer: aContainer [
 	aContainer run:
 		(String streamContents: [ :stream | stream << 'echo ' << ports << ' > /tmp/ports.new && mv /tmp/ports.new /tmp/ports' ]).
 	self waitUntil: [ (self startsIn: aContainer) >= self brokers ]
+]
+
+{ #category : 'accessing' }
+KafkaTestBroker >> registryAddress [
+	"Of the KafkaTestRegistry, when it runs: it has no ports of its own."
+
+	^ self container addressFor: 8081
 ]
 
 { #category : 'operations' }

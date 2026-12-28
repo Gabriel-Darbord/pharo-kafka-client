@@ -17,3 +17,4 @@
   the settings of topics, and shows how far groups are behind.
 - Tabs in the inspector for topics, groups and records.
 - Producers and consumers finish their work when the image quits.
+- The page about Avro shows the way through a schema registry, with pharo-avro.

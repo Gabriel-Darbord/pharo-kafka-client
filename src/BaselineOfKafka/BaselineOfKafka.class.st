@@ -92,5 +92,8 @@ BaselineOfKafka >> projects: spec [
 				loads: 'HTTP2-TLS' ];
 		baseline: 'Testcontainers'
 		with: [ spec repository: 'github://Gabriel-Darbord/pharo-testcontainers:530715879cad23fa812eff8b59bade5914c63c5e/src' ];
-		baseline: 'Avro' with: [ spec repository: 'github://Gabriel-Darbord/pharo-avro:376691f1491a72e24cc2907d2d6f7a6b6eef4745/src' ]
+		baseline: 'Avro' with: [
+			spec
+				repository: 'github://Gabriel-Darbord/pharo-avro:cac41f8a555c6f714dd36cd3d2d71b2cb2d1aff0/src';
+				loads: 'Registry' ]
 ]
