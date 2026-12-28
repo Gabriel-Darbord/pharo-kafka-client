@@ -7,7 +7,13 @@ The coordinator can put me out of the group, after a long silence for example. T
 
 When the user does not ask for records for longer than pollInterval, I leave the group, so that somebody else reads. I join again when the user is back.
 
-- epoch: the number that the coordinator gives me. 0 says that I want to join, -1 that I leave;
+With an instanceId I am a lasting member. When I leave, the coordinator keeps my partitions for me until its session timeout is over, and gives them to the next member with the same instanceId. After a crash it does not know yet that I am gone, and refuses that member. The member tries again for as long as retryTimeout: says.
+
+- epoch: the number that the coordinator gives me. 0 says that I want to join, -1 that I leave, -2 that I leave and come back;
+- instanceId: what a lasting member is called, or nil;
+- leavesForGood: whether also a lasting member gives up its partitions when it leaves;
+- takenTime: since when another member has my instanceId, or nil;
+- pattern: a regular expression that the coordinator compares with the names of all topics, or nil when the user gave the names;
 - incarnation: how many times I have lost all my partitions;
 - owned: the partitions that the consumer reads now;
 - assigned: what the coordinator said last, with the ids of the topics;
@@ -40,7 +46,11 @@ Class {
 		'wakeup',
 		'ended',
 		'committed',
-		'toCommit'
+		'toCommit',
+		'instanceId',
+		'pattern',
+		'takenTime',
+		'leavesForGood'
 	],
 	#category : 'Kafka-Consumer',
 	#package : 'Kafka',
@@ -193,6 +203,7 @@ KafkaGroupMember >> fill: aKafkaRequest with: someKafkaConsumedOffsets topicsAs:
 	^ aKafkaRequest
 		  groupId: groupId;
 		  memberId: memberId;
+		  groupInstanceId: instanceId;
 		  topics: (someKafkaConsumedOffsets topicsAs: aTopicClass partitionsAs: aPartitionClass in: cluster knownMetadata);
 		  yourself
 ]
@@ -239,6 +250,7 @@ KafkaGroupMember >> initialize [
 	owned := #(  ).
 	tellsAll := true.
 	tellsOwned := false.
+	leavesForGood := false.
 	interval := 1000.
 	failures := 0.
 	isAway := false.
@@ -248,6 +260,12 @@ KafkaGroupMember >> initialize [
 	ended := Semaphore new.
 	committed := KafkaConsumedOffsets new.
 	toCommit := KafkaConsumedOffsets new
+]
+
+{ #category : 'accessing' }
+KafkaGroupMember >> instanceId: aString [
+
+	instanceId := aString
 ]
 
 { #category : 'private' }
@@ -274,11 +292,25 @@ KafkaGroupMember >> leave [
 	epoch > 0 ifFalse: [ ^ self ].
 	[
 		self ask: (self newRequest
-				 memberEpoch: -1;
+				 memberEpoch: self leavingEpoch;
 				 yourself) ]
 		on: KafkaError
 		do: [ "The coordinator notices my silence" ].
 	epoch := 0
+]
+
+{ #category : 'accessing' }
+KafkaGroupMember >> leavesForGood: aBoolean [
+
+	leavesForGood := aBoolean
+]
+
+{ #category : 'private' }
+KafkaGroupMember >> leavingEpoch [
+
+	^ (instanceId isNil or: [ leavesForGood ])
+		  ifTrue: [ -1 ]
+		  ifFalse: [ -2 ]
 ]
 
 { #category : 'running' }
@@ -318,11 +350,13 @@ KafkaGroupMember >> memberId [
 
 { #category : 'private' }
 KafkaGroupMember >> metadataWithAssigned [
+	"With a pattern I hear of a topic only by its id."
 
-	| metadata |
+	| metadata unknown |
 	metadata := cluster knownMetadata.
-	(assigned allSatisfy: [ :each | self isKnown: each topicId in: metadata ]) ifTrue: [ ^ metadata ].
-	cluster refreshMetadata.
+	unknown := assigned reject: [ :each | self isKnown: each topicId in: metadata ].
+	unknown ifEmpty: [ ^ metadata ].
+	pattern ifNil: [ cluster refreshMetadata ] ifNotNil: [ cluster addTopicsWithIds: (unknown collect: [ :each | each topicId ]) ].
 	^ cluster knownMetadata
 ]
 
@@ -335,20 +369,23 @@ KafkaGroupMember >> newRequest [
 		  groupId: groupId;
 		  memberId: memberId;
 		  memberEpoch: epoch;
+		  instanceId: instanceId;
 		  yourself
 ]
 
 { #category : 'private' }
 KafkaGroupMember >> nextRequest [
-	"Only what has changed, except after a failure."
+	"Only what has changed, except after a failure. A lasting member can have been here with a pattern before, and the coordinator keeps that until it hears of another one."
 
 	| request |
 	request := self newRequest.
 	tellsAll ifTrue: [
 			request
 				rebalanceTimeoutMs: pollInterval asMilliSeconds;
-				subscribedTopicNames: topicNames ].
+				subscribedTopicNames: topicNames;
+				subscribedTopicRegex: (pattern ifNil: [ '' ]) ].
 	(tellsAll or: [ tellsOwned ]) ifTrue: [ request topicPartitions: self ownedById ].
+	(tellsOwned and: [ pattern isNotNil ]) ifTrue: [ cluster keepTopicsNamed: (owned , partitions collect: [ :each | each key ]) ].
 	tellsAll := false.
 	tellsOwned := false.
 	^ request
@@ -410,6 +447,12 @@ KafkaGroupMember >> owns: somePartitions incarnation: anInteger [
 ]
 
 { #category : 'accessing' }
+KafkaGroupMember >> pattern: aString [
+
+	pattern := aString
+]
+
+{ #category : 'accessing' }
 KafkaGroupMember >> pollInterval: aDuration [
 
 	pollInterval := aDuration
@@ -454,6 +497,7 @@ KafkaGroupMember >> stop [
 KafkaGroupMember >> take: aResponse [
 
 	failures := 0.
+	takenTime := nil.
 	epoch := aResponse memberEpoch.
 	interval := aResponse heartbeatIntervalMs.
 	aResponse assignment ifNotNil: [ :new | assigned := new topicPartitions ].
@@ -486,6 +530,15 @@ KafkaGroupMember >> takeFailure: aKafkaError [
 
 	tellsAll := true.
 	aKafkaError isMemberLost ifTrue: [ ^ self loseAll ].
-	aKafkaError isRetriable ifFalse: [ ^ self failWith: aKafkaError ].
+	(aKafkaError isRetriable or: [ aKafkaError isInstanceIdTaken and: [ self waitsForInstanceId ] ]) ifFalse: [
+		^ self failWith: aKafkaError ].
 	failures := failures + 1
+]
+
+{ #category : 'private' }
+KafkaGroupMember >> waitsForInstanceId [
+	"The member that had it can have died. The coordinator notices that by its silence."
+
+	takenTime ifNil: [ takenTime := Time millisecondClockValue ].
+	^ (Time millisecondsSince: takenTime) < cluster settings retryTimeout asMilliSeconds
 ]

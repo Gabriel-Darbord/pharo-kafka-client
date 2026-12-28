@@ -9,6 +9,9 @@
 - A consumer that reads from any place, alone or in a group (KIP-848).
 - A consumer notices when a log was cut after an unclean election, and goes on at the cut, or
   signals `KafkaTruncatedLog` with `startsAt: #error`.
+- Members of a group that last (`group.instance.id`): a consumer that restarts gets its
+  partitions back.
+- Groups that read all topics that fit a pattern, also those that are created later.
 - TLS, client certificates, and passwords with PLAIN and SCRAM.
 - An administration that lists, creates and deletes topics, and shows how far groups are
   behind.

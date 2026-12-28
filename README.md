@@ -66,7 +66,8 @@ Inspect a topic to see its last records:
   once. Transactions, also with the places of a consumer.
 - **Compression**: gzip, and with an option zstandard, LZ4 and Snappy.
 - **Consumer**: alone, from any place, or in a group that shares the partitions. Records are
-  read at least once, or only when their transaction is committed.
+  read at least once, or only when their transaction is committed. A group can read all topics
+  that fit a pattern, and a consumer that restarts can get its partitions back.
 - **Security**: TLS, client certificates, and passwords with PLAIN and SCRAM.
 - **Administration**: list, create and delete topics, and see how far a group is behind.
 - **In Pharo**: blocks and collections, tabs in the inspector, and a clean stop when the
@@ -82,8 +83,6 @@ librdkafka. Brokers are killed while records are written.
 - It has no client for a schema registry. [Records in Avro](docs/avro.md) shows an example
   without one.
 - It has no Kafka Streams, no Kafka Connect, and no authentication with Kerberos or OAuth.
-- A group is given the names of its topics, and no pattern for them. Its members have no
-  lasting names (*static membership*).
 - The administration does not change settings, access rights or the number of partitions.
 
 ## Documentation

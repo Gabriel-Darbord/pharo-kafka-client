@@ -58,18 +58,26 @@ KafkaJavaMember >> readings [
 KafkaJavaMember >> startIn: aKafkaTestBroker group: aGroup topic: aTopic protocol: aString [
 	"The protocol is consumer, the new one, or classic. The broker tells the new members how soon they are gone when they are silent. A classic one says it to the broker."
 
-	| settings |
+	self
+		startIn: aKafkaTestBroker
+		group: aGroup
+		topics: '--topic ' , aTopic
+		settings: (aString = 'classic'
+				 ifTrue: [ #( 'group.protocol=classic' 'session.timeout.ms=10000' 'heartbeat.interval.ms=1000' ) ]
+				 ifFalse: [ #( 'group.protocol=consumer' ) ])
+]
+
+{ #category : 'operations' }
+KafkaJavaMember >> startIn: aKafkaTestBroker group: aGroup topics: anOption settings: someStrings [
+	"The option of the console consumer says which topics, by their name or by a pattern."
+
 	broker := aKafkaTestBroker.
 	file := '/tmp/' , UUID new asString36.
-	settings := aString = 'classic'
-		            ifTrue: [ ' --command-property session.timeout.ms=10000 --command-property heartbeat.interval.ms=1000' ]
-		            ifFalse: [ '' ].
 	process := (broker run:
-		            ('kafka-console-consumer.sh --bootstrap-server localhost:9092 --group {1} --topic {2} --from-beginning --command-property group.protocol={3}{4} --formatter-property print.partition=true > {5} 2> {5}.errors & echo $!'
+		            ('kafka-console-consumer.sh --bootstrap-server localhost:9092 --group {1} {2} --from-beginning {3} --formatter-property print.partition=true > {4} 2> {4}.errors & echo $!'
 			             format: {
 					             aGroup.
-					             aTopic.
-					             aString.
-					             settings.
+					             anOption.
+					             (' ' join: (someStrings collect: [ :each | '--command-property ' , each ])).
 					             file })) trimBoth
 ]

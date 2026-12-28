@@ -55,6 +55,9 @@ These choices are not visible in the code:
 - **A log that was cut is noticed before the next question, not in its answer.** The protocol
   can also say it in the answer to a fetch. The Java client does not use this in its consumer.
   Like it, this client asks a new leader first (`KafkaConsumer>>checkPlaces`).
+- **A member that lasts waits for its name after a crash.** The broker refuses the name until
+  the session timeout of the dead member is over. The Java client then fails, and a script has to
+  start it again. This client tries again itself, until `retryTimeout:`.
 - **Each fetch names all its partitions.** The protocol has sessions that save this. They
   matter with thousands of partitions, and they are one more thing that can be out of step.
 - **LZ4 has its own compressor.** pharo-lz4-tools reads everything, but its compressor makes

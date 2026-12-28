@@ -294,10 +294,15 @@ KafkaFakeTopics >> markerOf: producerId commit: isCommit [
 ]
 
 { #category : 'leaders' }
-KafkaFakeTopics >> metadataOf: aBroker partitions: count [
+KafkaFakeTopics >> metadataOf: aMetadataRequest partitions: count [
+	"As from a real broker: all topics, or those with the names or the ids of the request."
 
-	| response |
-	response := aBroker metadataOf: names partitions: count.
+	| response asked |
+	asked := aMetadataRequest topics
+		         ifNil: [ names ]
+		         ifNotNil: [ :some |
+		         names select: [ :name | some anySatisfy: [ :each | each name = name or: [ each topicId = (broker idOf: name) ] ] ] ].
+	response := broker metadataOf: asked partitions: count.
 	guard critical: [
 			response topics do: [ :topic |
 				topic partitions do: [ :each | each leaderEpoch: (self epochOf: topic name -> each partitionIndex) ] ] ].
@@ -381,7 +386,7 @@ KafkaFakeTopics >> setBroker: aKafkaFakeBroker topics: topicNames partitions: co
 	names := topicNames.
 	broker
 		on: KafkaMetadataRequest
-		do: [ self metadataOf: broker partitions: count ];
+		do: [ :request | self metadataOf: request partitions: count ];
 		on: KafkaFetchRequest
 		do: [ :request | self fetch: request ];
 		on: KafkaListOffsetsRequest

@@ -63,6 +63,25 @@ KafkaCluster >> addTopicNamed: aString [
 	guard critical: [ topicNames add: aString ]
 ]
 
+{ #category : 'metadata' }
+KafkaCluster >> addTopicsWithIds: someUUIDs [
+	"Asks for their names. An answer has either names or ids, so the metadata come with a second question. A topic that was deleted meanwhile is left out."
+
+	| request answer |
+	request := KafkaMetadataRequest new.
+	request
+		allowAutoTopicCreation: false;
+		topics: (someUUIDs collect: [ :each |
+						 KafkaMetadataRequestTopic new
+							 topicId: each;
+							 name: nil;
+							 yourself ]).
+	answer := self askAnyBroker: request.
+	KafkaServerError signalCode: answer errorCode.
+	answer topics do: [ :each | each errorCode = 0 ifTrue: [ self addTopicNamed: each name ] ].
+	self refreshMetadata
+]
+
 { #category : 'requests' }
 KafkaCluster >> ask: aKafkaRequest of: aKafkaBroker role: aSymbol [
 	"Waits for the answer."
@@ -225,6 +244,13 @@ KafkaCluster >> isUsable: aPromiseOrNil [
 
 	aPromiseOrNil ifNil: [ ^ false ].
 	^ aPromiseOrNil isDone not or: [ aPromiseOrNil isFailed not and: [ aPromiseOrNil value isUsable ] ]
+]
+
+{ #category : 'metadata' }
+KafkaCluster >> keepTopicsNamed: names [
+	"New metadata do not cover the others any more."
+
+	guard critical: [ topicNames := names asSet ]
 ]
 
 { #category : 'metadata' }

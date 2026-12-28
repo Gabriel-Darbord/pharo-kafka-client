@@ -6,6 +6,7 @@ I am one consumer of a KafkaGroup, as the cluster described it.
 ```
 
 - id: what the group calls me;
+- instanceId: the name of a lasting member, or nil;
 - clientId: the name that the client gives itself in its settings;
 - host: where it connects from;
 - partitions: those that I have to read. Each one is an association from the name of the topic to the number.
@@ -17,7 +18,8 @@ Class {
 		'id',
 		'clientId',
 		'host',
-		'partitions'
+		'partitions',
+		'instanceId'
 	],
 	#category : 'Kafka-Administration',
 	#package : 'Kafka',
@@ -40,6 +42,13 @@ KafkaGroupReader >> host [
 KafkaGroupReader >> id [
 
 	^ id
+]
+
+{ #category : 'accessing' }
+KafkaGroupReader >> instanceId [
+	"nil when the member did not say one."
+
+	^ instanceId
 ]
 
 { #category : 'accessing' }
@@ -77,6 +86,7 @@ KafkaGroupReader >> printOn: aStream [
 KafkaGroupReader >> readFrom: aMember [
 
 	self readNamesFrom: aMember.
+	instanceId := aMember instanceId.
 	partitions := aMember assignment topicPartitions flatCollect: [ :topic |
 		              topic partitions collect: [ :each | topic topicName -> each ] ]
 ]
@@ -86,6 +96,7 @@ KafkaGroupReader >> readFromClassic: aMember [
 	"The members of a classic group share out the partitions themselves. The broker keeps the bytes in which they say it."
 
 	self readNamesFrom: aMember.
+	instanceId := aMember groupInstanceId.
 	partitions := aMember memberAssignment ifEmpty: [ #(  ) ] ifNotEmpty: [ :bytes | self partitionsIn: bytes ]
 ]
 

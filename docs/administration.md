@@ -42,7 +42,8 @@ group members size. "=> 1"
 - `delay` counts the records that nobody in the group has read yet. Kafka calls it *lag*.
 - `places` has one entry for each partition: the `offset` of the group, the `end` of the
   partition, the `delay`, and the `member` that reads it.
-- `members` has the consumers, each with its `clientId`, its `host` and its `partitions`.
+- `members` has the consumers, each with its `clientId`, its `host` and its `partitions`. A
+  [member that lasts](consumer.md#members-that-last) also has an `instanceId`.
 - `state` is `'Stable'`, `'Empty'`, and so on. `type` is `'consumer'` or `'classic'`.
 
 What a broker has counted as an offset can also be the mark of a transaction. So after

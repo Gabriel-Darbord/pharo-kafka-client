@@ -87,6 +87,15 @@ KafkaConsumer class >> on: aString group: groupId topics: names [
 ]
 
 { #category : 'instance creation' }
+KafkaConsumer class >> on: aString group: groupId topicsMatching: aPattern [
+	"All topics whose whole name matches, also those that are created later. The broker compares them, so the pattern is a regular expression of RE2, as in 'news-.*'."
+
+	^ self new
+		  setCluster: (KafkaCluster on: aString) group: groupId topicsMatching: aPattern;
+		  yourself
+]
+
+{ #category : 'instance creation' }
 KafkaConsumer class >> on: aString topics: names [
 	"Without a group. The brokers are as in 'localhost:9092, localhost:9093'."
 
@@ -154,6 +163,14 @@ KafkaConsumer >> close [
 					assignment stop.
 					fetcher stopBecause: (KafkaClosed new messageText: 'The consumer was closed') ].
 			cluster close ]
+]
+
+{ #category : 'closing' }
+KafkaConsumer >> closeForGood [
+	"As #close. A lasting member also gives up its partitions at once."
+
+	assignment leavesForGood: true.
+	self close
 ]
 
 { #category : 'closing' }
@@ -364,6 +381,13 @@ KafkaConsumer >> goBackTo: places [
 	places do: [ :each |
 			(self currentPartitions identityIncludes: each key) ifTrue: [
 				fetcher move: each key to: each value key leaderEpoch: each value value ] ]
+]
+
+{ #category : 'settings' }
+KafkaConsumer >> groupInstanceId: aString [
+	"Makes me a lasting member of the group. The one with the same name that comes after me gets my partitions back, and the others keep theirs, when it comes before the session timeout of the group is over. Each consumer of the group needs a name of its own."
+
+	assignment instanceId: aString
 ]
 
 { #category : 'initialization' }
@@ -714,6 +738,13 @@ KafkaConsumer >> setCluster: aKafkaCluster group: groupId topics: names [
 		              pollInterval: 5 minutes;
 		              yourself.
 	fetcher := KafkaFetcher for: self news: news
+]
+
+{ #category : 'initialization' }
+KafkaConsumer >> setCluster: aKafkaCluster group: groupId topicsMatching: aString [
+
+	self setCluster: aKafkaCluster group: groupId topics: #(  ).
+	assignment pattern: aString
 ]
 
 { #category : 'initialization' }

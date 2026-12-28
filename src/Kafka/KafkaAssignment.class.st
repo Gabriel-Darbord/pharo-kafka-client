@@ -91,6 +91,13 @@ KafkaAssignment >> keepsOffsets [
 	self subclassResponsibility
 ]
 
+{ #category : 'accessing' }
+KafkaAssignment >> leavesForGood: aBoolean [
+	"Only a lasting member of a group can come back."
+
+	
+]
+
 { #category : 'running' }
 KafkaAssignment >> notePoll [
 	"The user asks for records. Must be fast. Signals the error when I can not go on."

@@ -15,15 +15,31 @@ Class {
 }
 
 { #category : 'helping' }
+KafkaGroupTest >> heartbeats [
+
+	^ broker requestsOf: KafkaConsumerGroupHeartbeatRequest
+]
+
+{ #category : 'helping' }
 KafkaGroupTest >> newConsumer [
 
-	| new |
-	new := KafkaConsumer on: broker address group: 'readers' topics: #( 'fruits' 'nuts' ).
-	new maximumWait: 20 milliSeconds.
-	new settings
+	^ self prepare: (KafkaConsumer on: broker address group: 'readers' topics: #( 'fruits' 'nuts' ))
+]
+
+{ #category : 'helping' }
+KafkaGroupTest >> newConsumerMatching: aPattern [
+
+	^ self prepare: (KafkaConsumer on: broker address group: 'readers' topicsMatching: aPattern)
+]
+
+{ #category : 'helping' }
+KafkaGroupTest >> prepare: aConsumer [
+
+	aConsumer maximumWait: 20 milliSeconds.
+	aConsumer settings
 		firstRetryDelay: 5 milliSeconds;
 		retryTimeout: 2 seconds.
-	^ new
+	^ aConsumer
 ]
 
 { #category : 'helping' }
@@ -48,6 +64,29 @@ KafkaGroupTest >> tearDown [
 
 	consumer close.
 	super tearDown
+]
+
+{ #category : 'tests - lasting members' }
+KafkaGroupTest >> testAnotherTookTheNameOfALastingMember [
+
+	topics add: #( 'pear' ) to: 'fruits' at: 0.
+	consumer groupInstanceId: 'shelf-1'.
+	self read: 1.
+	group refuseHeartbeats: [ 82 ].
+	self
+		should: [ consumer nextWithin: 3 seconds ]
+		raise: KafkaServerError
+		whoseDescriptionIncludes: 'FENCED_INSTANCE_ID'
+		description: 'It says why'
+]
+
+{ #category : 'tests' }
+KafkaGroupTest >> testCloseForGoodWithoutAGroup [
+
+	| consumer |
+	consumer := KafkaConsumer on: 'localhost:1' topics: #( 'a' ).
+	consumer closeForGood.
+	self assert: consumer isClosed
 ]
 
 { #category : 'tests - commits' }
@@ -243,6 +282,68 @@ KafkaGroupTest >> testGoesOnAtTheCommittedPlace [
 	self assert: (self read: 1) equals: #( 'plum' )
 ]
 
+{ #category : 'tests - lasting members' }
+KafkaGroupTest >> testLastingMember [
+	"It says that it comes back, and does what the others do in all else."
+
+	topics add: #( 'pear' 'apple' ) to: 'fruits' at: 0.
+	consumer groupInstanceId: 'shelf-1'.
+	self read: 1.
+	consumer close.
+	self assert: (self heartbeats collect: [ :each | each instanceId ]) asSet asArray equals: #( 'shelf-1' ).
+	self assert: self heartbeats last memberEpoch equals: -2.
+	self assert: (broker requestsOf: KafkaOffsetCommitRequest) last groupInstanceId equals: 'shelf-1'.
+	consumer := self newConsumer.
+	consumer groupInstanceId: 'shelf-1'.
+	self assert: (self read: 1) equals: #( 'apple' )
+]
+
+{ #category : 'tests - lasting members' }
+KafkaGroupTest >> testLastingMemberLeavesForGood [
+
+	topics add: #( 'pear' ) to: 'fruits' at: 0.
+	consumer groupInstanceId: 'shelf-1'.
+	self read: 1.
+	consumer closeForGood.
+	self assert: self heartbeats last memberEpoch equals: -1.
+	self assert: (group offsetAt: 'fruits' -> 0) equals: 1
+]
+
+{ #category : 'tests - lasting members' }
+KafkaGroupTest >> testLastingMemberThatDied [
+	"The coordinator keeps its name until it notices the silence. The next one waits for that."
+
+	| codes |
+	codes := #( 111 111 111 ) asOrderedCollection.
+	group refuseHeartbeats: [ codes isEmpty ifFalse: [ codes removeFirst ] ].
+	topics add: #( 'pear' ) to: 'fruits' at: 0.
+	consumer groupInstanceId: 'shelf-1'.
+	self assert: (self read: 1) equals: #( 'pear' ).
+	self assertEmpty: codes
+]
+
+{ #category : 'tests - lasting members' }
+KafkaGroupTest >> testNameOfALastingMemberIsTaken [
+	"By one that lives, so waiting does not help."
+
+	group refuseHeartbeats: [ 111 ].
+	consumer groupInstanceId: 'shelf-1'.
+	consumer settings retryTimeout: 100 milliSeconds.
+	self
+		should: [ consumer nextWithin: 3 seconds ]
+		raise: KafkaServerError
+		whoseDescriptionIncludes: 'UNRELEASED_INSTANCE_ID'
+		description: 'It says why'
+]
+
+{ #category : 'tests - patterns' }
+KafkaGroupTest >> testNamesAfterAPattern [
+	"The coordinator keeps the pattern of a lasting member until it hears of another one. An empty one takes it away."
+
+	consumer partitions.
+	self assert: self heartbeats first subscribedTopicRegex equals: ''
+]
+
 { #category : 'tests - members' }
 KafkaGroupTest >> testPartitionGoesToAnotherMember [
 	"It is committed before the coordinator hears that it is free."
@@ -279,6 +380,57 @@ KafkaGroupTest >> testPartitionThatStays [
 			('nuts' -> 0) }.
 	self assert: [ consumer partitions size = 2 ] becomesTrueWithin: 3 seconds.
 	self assert: (self read: 1) equals: #( 'apple' )
+]
+
+{ #category : 'tests - patterns' }
+KafkaGroupTest >> testPattern [
+	"The coordinator compares it with the names. The consumer hears only of the topics that it gets."
+
+	| first |
+	topics
+		add: #( 'pear' ) to: 'fruits' at: 0;
+		add: #( 'walnut' ) to: 'nuts' at: 1.
+	consumer := self newConsumerMatching: 'fru.*|nuts'.
+	self assert: (self read: 1) equals: #( 'pear' ).
+	first := self heartbeats first.
+	self assert: first subscribedTopicRegex equals: 'fru.*|nuts'.
+	self assertEmpty: first subscribedTopicNames.
+	self assert: consumer cluster knownMetadata topics keys asArray equals: #( 'fruits' ).
+	group assign: {
+			('fruits' -> 0).
+			('nuts' -> 1) }.
+	self assert: (self read: 1) equals: #( 'walnut' )
+]
+
+{ #category : 'tests - patterns' }
+KafkaGroupTest >> testPatternForgetsTopics [
+	"Else the questions of a consumer would grow with each topic that has come and gone."
+
+	topics
+		add: #( 'pear' ) to: 'fruits' at: 0;
+		add: #( 'walnut' ) to: 'nuts' at: 1.
+	consumer := self newConsumerMatching: '.*'.
+	self read: 1.
+	group assign: { ('nuts' -> 1) }.
+	self assert: (self read: 1) equals: #( 'walnut' ).
+	self assert: (group offsetAt: 'fruits' -> 0) equals: 1.
+	self
+		assert: [
+				consumer cluster refreshMetadata.
+				consumer cluster knownMetadata topics keys asArray = #( 'nuts' ) ]
+		becomesTrueWithin: 3 seconds
+]
+
+{ #category : 'tests - patterns' }
+KafkaGroupTest >> testPatternThatIsWrong [
+
+	group refuseHeartbeats: [ 128 ].
+	consumer := self newConsumerMatching: '(news'.
+	self
+		should: [ consumer nextWithin: 3 seconds ]
+		raise: KafkaServerError
+		whoseDescriptionIncludes: 'INVALID_REGULAR_EXPRESSION'
+		description: 'It says why'
 ]
 
 { #category : 'tests - members' }

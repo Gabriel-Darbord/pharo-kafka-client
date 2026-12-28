@@ -61,6 +61,10 @@ key must be the one that Pharo chooses, and the order in each partition must be 
   protocol of groups and with the classic one. They come, leave, and are killed. Each record
   must be read. One may be read twice only as [Read records](consumer.md#which-records-can-come-twice)
   says it.
+- `KafkaSharedGroupTest` has groups of three consumers: all in Java, or in Pharo and in Java. One
+  that lasts is closed and comes back, or is killed, and must get the same partitions, while the
+  others keep theirs. A group with a pattern must also share the topics that are created later.
+  The mixed group must share the partitions like the group in Java only.
 
 The tests without a broker cover what cannot be made to happen in a real one: an answer that
 is cut short, a wrong checksum at each place, and a length of 2 GB. Each must be an error with
