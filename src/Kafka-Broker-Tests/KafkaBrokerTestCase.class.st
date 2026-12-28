@@ -107,3 +107,13 @@ KafkaBrokerTestCase >> tearDown [
 						do: [ "The test has looked at the errors that it expects." ] ] ].
 	super tearDown
 ]
+
+{ #category : 'running' }
+KafkaBrokerTestCase >> waitUntil: aBlock [
+
+	| end |
+	end := DateAndTime now + 2 minutes.
+	[ aBlock value ] whileFalse: [
+			self assert: DateAndTime now < end description: 'It takes too long'.
+			200 milliSeconds wait ]
+]

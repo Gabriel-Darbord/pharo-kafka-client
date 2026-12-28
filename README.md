@@ -69,7 +69,8 @@ Inspect a topic to see its last records:
   read at least once, or only when their transaction is committed. A group can read all topics
   that fit a pattern, and a consumer that restarts can get its partitions back.
 - **Security**: TLS, client certificates, and passwords with PLAIN and SCRAM.
-- **Administration**: list, create and delete topics, and see how far a group is behind.
+- **Administration**: list, create and delete topics, add partitions, read and change the
+  settings of a topic, and see how far a group is behind.
 - **In Pharo**: blocks and collections, tabs in the inspector, and a clean stop when the
   image quits.
 
@@ -83,7 +84,7 @@ librdkafka. Brokers are killed while records are written.
 - It has no client for a schema registry. [Records in Avro](docs/avro.md) shows an example
   without one.
 - It has no Kafka Streams, no Kafka Connect, and no authentication with Kerberos or OAuth.
-- The administration does not change settings, access rights or the number of partitions.
+- The administration does not change access rights, nor the settings of brokers.
 
 ## Documentation
 
@@ -91,7 +92,7 @@ librdkafka. Brokers are killed while records are written.
   transactions.
 - [Read records](docs/consumer.md): places, groups, what can come twice.
 - [Security](docs/security.md): TLS and passwords.
-- [Administration](docs/administration.md): topics and groups.
+- [Administration](docs/administration.md): topics, their settings, and groups.
 - [In the image](docs/in-pharo.md): the inspector, blocks and collections, to save and quit.
 - [Records in Avro](docs/avro.md): with pharo-avro.
 - [How it is checked](docs/checks.md): the other clients, the failures, the faults.

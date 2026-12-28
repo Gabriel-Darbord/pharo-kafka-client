@@ -134,13 +134,3 @@ KafkaUncleanLeaderTest >> testTheLogIsCut [
 	self waitUntil: [ self javaLines size = 3 ].
 	self assert: self javaLines asArray equals: #( 'read 20' 'cut 10' 'next 10 new-1' )
 ]
-
-{ #category : 'private' }
-KafkaUncleanLeaderTest >> waitUntil: aBlock [
-
-	| end |
-	end := DateAndTime now + 2 minutes.
-	[ aBlock value ] whileFalse: [
-			self assert: DateAndTime now < end description: 'It takes too long'.
-			200 milliSeconds wait ]
-]

@@ -48,6 +48,44 @@ KafkaAdministrationTest >> answerOffsets: associations end: anInteger [
 ]
 
 { #category : 'private' }
+KafkaAdministrationTest >> answerSettings: triplets error: errorCode [
+	"Each has a name, a value, and the number of its source."
+
+	broker
+		on: KafkaDescribeConfigsRequest
+		do: [ :request |
+				KafkaDescribeConfigsResponse new
+					results: { (KafkaDescribeConfigsResponseResult new
+							 resourceType: 2;
+							 resourceName: request resources first resourceName;
+							 errorCode: errorCode;
+							 configs: (triplets collect: [ :each |
+											  KafkaDescribeConfigsResponseResourceResult new
+												  name: each first;
+												  value: each second;
+												  configSource: each third;
+												  yourself ]);
+							 yourself) };
+					yourself ]
+]
+
+{ #category : 'private' }
+KafkaAdministrationTest >> answerToChange: errorCode text: aStringOrNil [
+
+	broker
+		on: KafkaIncrementalAlterConfigsRequest
+		do: [ :request |
+				KafkaIncrementalAlterConfigsResponse new
+					responses: { (KafkaIncrementalAlterConfigsResponseAlterConfigsResource new
+							 resourceType: 2;
+							 resourceName: request resources first resourceName;
+							 errorCode: errorCode;
+							 errorMessage: aStringOrNil;
+							 yourself) };
+					yourself ]
+]
+
+{ #category : 'private' }
 KafkaAdministrationTest >> answerToCreate: errorCode text: aStringOrNil [
 
 	broker
@@ -91,6 +129,21 @@ KafkaAdministrationTest >> answerToDescribeClassic: aGroup [
 ]
 
 { #category : 'private' }
+KafkaAdministrationTest >> answerToGrow: errorCode text: aStringOrNil [
+
+	broker
+		on: KafkaCreatePartitionsRequest
+		do: [ :request |
+				KafkaCreatePartitionsResponse new
+					results: { (KafkaCreatePartitionsResponseTopicResult new
+							 name: request topics first name;
+							 errorCode: errorCode;
+							 errorMessage: aStringOrNil;
+							 yourself) };
+					yourself ]
+]
+
+{ #category : 'private' }
 KafkaAdministrationTest >> memberWith: indexes of: aTopicName [
 
 	^ KafkaConsumerGroupDescribeResponseMember new
@@ -121,6 +174,43 @@ KafkaAdministrationTest >> tearDown [
 
 	administration ifNotNil: [ administration close ].
 	super tearDown
+]
+
+{ #category : 'tests - settings' }
+KafkaAdministrationTest >> testChangeSettings [
+	"nil takes the value away."
+
+	| asked changes |
+	self answerToChange: 0 text: nil.
+	administration
+		changeSettings: (OrderedDictionary new
+				 at: 'retention.ms' put: 1000;
+				 at: 'cleanup.policy' put: nil;
+				 yourself)
+		of: 'a'.
+	asked := (broker requestsOf: KafkaIncrementalAlterConfigsRequest) first.
+	self deny: asked validateOnly.
+	self assert: asked resources first resourceType equals: 2.
+	self assert: asked resources first resourceName equals: 'a'.
+	changes := asked resources first configs
+		           collect: [ :each |
+				           {
+					           each name.
+					           each configOperation.
+					           each value } ]
+		           as: Array.
+	self assert: changes equals: #( #( 'retention.ms' 0 '1000' ) #( 'cleanup.policy' 1 nil ) )
+]
+
+{ #category : 'tests - settings' }
+KafkaAdministrationTest >> testChangeSettingsThatAreWrong [
+
+	self answerToChange: 40 text: 'Unknown topic config name: colour'.
+	self
+		should: [ administration changeSettings: { ('colour' -> 'red') } asDictionary of: 'a' ]
+		raise: KafkaServerError
+		whoseDescriptionIncludes: 'INVALID_CONFIG: Unknown topic config name: colour'
+		description: 'The broker says why'
 ]
 
 { #category : 'tests - groups' }
@@ -296,6 +386,72 @@ KafkaAdministrationTest >> testGroups [
 							 each state } ]
 				 as: Array)
 		equals: #( #( 'y' 'consumer' 'Empty' ) #( 'z' 'consumer' 'Empty' ) )
+]
+
+{ #category : 'tests - topics' }
+KafkaAdministrationTest >> testGrowTopicToFewerPartitions [
+
+	self answerToGrow: 37 text: 'The topic a currently has 2 partition(s); 1 would not be an increase.'.
+	self
+		should: [ administration growTopic: 'a' to: 1 ]
+		raise: KafkaServerError
+		whoseDescriptionIncludes: 'INVALID_PARTITIONS: The topic a currently has 2'
+		description: 'The broker says why'
+]
+
+{ #category : 'tests - topics' }
+KafkaAdministrationTest >> testGrowTopicWaitsUntilThePartitionsAreKnown [
+	"The broker that is asked can be behind the one that made them."
+
+	| asked count |
+	count := 0.
+	self answerToGrow: 0 text: nil.
+	broker
+		on: KafkaMetadataRequest
+		do: [
+				count := count + 1.
+				broker metadataOf: #( 'a' ) partitions: (count < 3
+						 ifTrue: [ 2 ]
+						 ifFalse: [ 5 ]) ].
+	self assert: (administration growTopic: 'a' to: 5) partitions size equals: 5.
+	self assert: count equals: 3.
+	asked := (broker requestsOf: KafkaCreatePartitionsRequest) first topics first.
+	self assert: asked name equals: 'a'.
+	self assert: asked count equals: 5.
+	self assert: asked assignments isNil
+]
+
+{ #category : 'tests - settings' }
+KafkaAdministrationTest >> testSettings [
+	"4 is the file of the broker. A number that I do not know can come from a later broker."
+
+	| settings |
+	self
+		answerSettings:
+		#( #( 'retention.ms' '1000' 1 ) #( 'segment.bytes' '7' 4 ) #( 'cleanup.policy' 'delete' 5 ) #( 'secret' nil 99 ) )
+		error: 0.
+	settings := (administration topicNamed: 'a') settings.
+	self assert: (settings at: 'retention.ms') value equals: '1000'.
+	self assert: (settings at: 'retention.ms') isOfTopic.
+	self deny: (settings at: 'segment.bytes') isOfTopic.
+	self
+		assert: (#( 'retention.ms' 'segment.bytes' 'cleanup.policy' 'secret' ) collect: [ :each | (settings at: each) source ])
+		equals: #( #topic #broker #default #other ).
+	self assert: (settings at: 'secret') value isNil.
+	self assert: (broker requestsOf: KafkaDescribeConfigsRequest) first resources first configurationKeys isNil
+]
+
+{ #category : 'tests - settings' }
+KafkaAdministrationTest >> testSettingsOfATopicThatDoesNotExist [
+	"It is told at once."
+
+	self answerSettings: #(  ) error: 3.
+	self
+		should: [ administration settingsOf: 'c' ]
+		raise: KafkaServerError
+		whoseDescriptionIncludes: 'UNKNOWN_TOPIC_OR_PARTITION'
+		description: 'The error has its name'.
+	self assert: (broker requestsOf: KafkaDescribeConfigsRequest) size equals: 1
 ]
 
 { #category : 'tests - topics' }

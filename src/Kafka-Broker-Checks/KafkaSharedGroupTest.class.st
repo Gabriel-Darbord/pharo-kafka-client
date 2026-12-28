@@ -202,16 +202,6 @@ KafkaSharedGroupTest >> testPatternOfPharoAndJava [
 ]
 
 { #category : 'private' }
-KafkaSharedGroupTest >> waitUntil: aBlock [
-
-	| end |
-	end := DateAndTime now + 1 minute.
-	[ aBlock value ] whileFalse: [
-			self assert: DateAndTime now < end description: 'It takes too long'.
-			200 milliSeconds wait ]
-]
-
-{ #category : 'private' }
 KafkaSharedGroupTest >> waitUntilAllIsCommitted [
 
 	self waitUntil: [ ((administration groupNamed: topic) places sumNumbers: [ :each | each offset ifNil: [ 0 ] ]) = count ]

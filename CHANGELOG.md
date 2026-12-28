@@ -13,7 +13,7 @@
   partitions back.
 - Groups that read all topics that fit a pattern, also those that are created later.
 - TLS, client certificates, and passwords with PLAIN and SCRAM.
-- An administration that lists, creates and deletes topics, and shows how far groups are
-  behind.
+- An administration that lists, creates and deletes topics, adds partitions, reads and changes
+  the settings of topics, and shows how far groups are behind.
 - Tabs in the inspector for topics, groups and records.
 - Producers and consumers finish their work when the image quits.

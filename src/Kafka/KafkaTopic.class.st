@@ -67,13 +67,13 @@ KafkaTopic >> isInternal [
 
 { #category : 'updating' }
 KafkaTopic >> keepNewerPartitionsOf: aKafkaTopic [
-	"A broker that is behind the others can still name an old leader. The epoch tells which one is newer."
+	"A broker that is behind the others can still name an old leader, or not know the newest partitions. The epoch tells which leader is newer, and partitions are only added."
 
-	(id = aKafkaTopic id and: [ aKafkaTopic partitions size = partitions size ]) ifFalse: [ ^ self ].
-	partitions := partitions with: aKafkaTopic partitions collect: [ :mine :other |
-			              other leaderEpoch > mine leaderEpoch
-				              ifTrue: [ other ]
-				              ifFalse: [ mine ] ]
+	| others |
+	id = aKafkaTopic id ifFalse: [ ^ self ].
+	others := aKafkaTopic partitions.
+	partitions := (1 to: (partitions size max: others size)) collect: [ :each |
+		              self newerOf: (partitions at: each ifAbsent: [ nil ]) and: (others at: each ifAbsent: [ nil ]) ]
 ]
 
 { #category : 'reading' }
@@ -87,6 +87,17 @@ KafkaTopic >> lastRecords: count [
 KafkaTopic >> name [
 
 	^ name
+]
+
+{ #category : 'updating' }
+KafkaTopic >> newerOf: mine and: other [
+	"nil for one that is not known."
+
+	mine ifNil: [ ^ other ].
+	other ifNil: [ ^ mine ].
+	^ other leaderEpoch > mine leaderEpoch
+		  ifTrue: [ other ]
+		  ifFalse: [ mine ]
 ]
 
 { #category : 'accessing' }
@@ -126,4 +137,11 @@ KafkaTopic >> readFrom: aMetadataResponseTopic [
 	errorCode := aMetadataResponseTopic errorCode.
 	partitions := (aMetadataResponseTopic partitions collect: [ :each | KafkaPartition from: each ]) sorted: [ :one :other |
 		              one index <= other index ]
+]
+
+{ #category : 'administration' }
+KafkaTopic >> settings [
+	"From the name of a setting to its KafkaTopicSetting. Only for a topic that a KafkaAdministration gave."
+
+	^ administration settingsOf: name
 ]

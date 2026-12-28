@@ -101,6 +101,82 @@ KafkaRealBrokerTest >> testRecordsComeBackAsTheyWere [
 ]
 
 { #category : 'tests' }
+KafkaRealBrokerTest >> testSettingThatIsWrong [
+
+	self
+		should: [ self administration changeSettings: { ('retention.ms' -> 'long') } asDictionary of: topic ]
+		raise: KafkaServerError
+		whoseDescriptionIncludes: 'INVALID_CONFIG'
+		description: 'The broker says why'
+]
+
+{ #category : 'tests' }
+KafkaRealBrokerTest >> testSettingsAreThoseThatJavaSees [
+	"A line of the tool is, as in: retention.ms=1000 sensitive=false synonyms={...}"
+
+	| administration seen |
+	administration := self administration.
+	administration
+		changeSettings: {
+				('retention.ms' -> 3600000).
+				('cleanup.policy' -> 'compact,delete') } asDictionary
+		of: topic;
+		changeSettings: {
+				('cleanup.policy' -> nil).
+				('max.message.bytes' -> 2000) } asDictionary
+		of: topic.
+	self waitUntil: [ (administration settingsOf: topic) at: 'max.message.bytes' ifPresent: [ :each | each isOfTopic ] ].
+	seen := (self broker linesOf:
+		         'kafka-configs.sh --bootstrap-server localhost:9092 --describe --all --entity-type topics --entity-name ' , topic)
+		        select: [ :each | each includesSubstring: ' sensitive=' ]
+		        thenCollect: [ :each | (each copyUpToSubstring: ' sensitive=') trim ].
+	self
+		assertCollection:
+		((administration settingsOf: topic) associations collect: [ :each | '{1}={2}' format: { each key. (each value value ifNil: [ 'null' ]) } ])
+		hasSameElements: seen.
+	self
+		assertCollection: ((administration settingsOf: topic) select: [ :each | each isOfTopic ]) keys
+		hasSameElements: #( 'retention.ms' 'max.message.bytes' )
+]
+
+{ #category : 'tests' }
+KafkaRealBrokerTest >> testTopicGrows [
+	"The clients that work already find the new partitions, once they ask again where the partitions are."
+
+	| producer alone member administration lines |
+	administration := self administration.
+	producer := self producer.
+	alone := self consumer.
+	member := self consumerIn: topic.
+	{
+		producer.
+		alone.
+		member } do: [ :each | each settings metadataAge: 1 second ].
+	producer send: 'before' to: topic key: 'k'.
+	self assert: alone next valueString equals: 'before'.
+	self assert: member next valueString equals: 'before'.
+
+	self assert: (administration growTopic: topic to: 7) partitions size equals: 7.
+	lines := self broker linesOf: 'kafka-topics.sh --bootstrap-server localhost:9092 --describe --topic ' , topic.
+	self assert: (lines count: [ :each | each includesSubstring: 'Leader:' ]) equals: 7.
+	self waitUntil: [
+			producer send: 'more' to: topic key: nil.
+			producer flush.
+			alone nextWithin: 100 milliSeconds.
+			member nextWithin: 100 milliSeconds.
+			alone partitions size = 7 and: [ member partitions size = 7 ] ].
+
+	producer sendRecord: ((KafkaRecord to: topic value: 'after')
+			 partition: 6;
+			 yourself).
+	producer flush.
+	{
+		alone.
+		member } do: [ :each |
+		self waitUntil: [ (each nextWithin: 100 milliSeconds) ifNil: [ false ] ifNotNil: [ :record | record valueString = 'after' ] ] ]
+]
+
+{ #category : 'tests' }
 KafkaRealBrokerTest >> testTopicsAreListedAndDeleted [
 
 	| administration |
