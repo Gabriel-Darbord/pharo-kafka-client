@@ -83,10 +83,10 @@ KafkaGroupTest >> testAnotherTookTheNameOfALastingMember [
 { #category : 'tests' }
 KafkaGroupTest >> testCloseForGoodWithoutAGroup [
 
-	| consumer |
-	consumer := KafkaConsumer on: 'localhost:1' topics: #( 'a' ).
-	consumer closeForGood.
-	self assert: consumer isClosed
+	| alone |
+	alone := KafkaConsumer on: 'localhost:1' topics: #( 'a' ).
+	alone closeForGood.
+	self assert: alone isClosed
 ]
 
 { #category : 'tests - commits' }
