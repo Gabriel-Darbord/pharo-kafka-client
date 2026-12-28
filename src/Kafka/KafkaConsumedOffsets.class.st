@@ -48,6 +48,13 @@ KafkaConsumedOffsets >> isEmpty [
 ]
 
 { #category : 'accessing' }
+KafkaConsumedOffsets >> leaderEpochAt: aPartition [
+	"-1 when I do not know it."
+
+	^ places at: aPartition ifPresent: [ :each | each value ] ifAbsent: [ -1 ]
+]
+
+{ #category : 'accessing' }
 KafkaConsumedOffsets >> offsetAt: aPartition [
 	"nil when I do not know it."
 

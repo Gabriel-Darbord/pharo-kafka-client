@@ -3,11 +3,15 @@ I ask the brokers for records before the user of a KafkaConsumer needs them.
 
 Each broker has at most one question of mine at a time, for all the partitions that it leads and that have room. It waits a moment when it has nothing new. For one partition I keep at most two answers, so the memory stays bounded when the user is slow.
 
+A partition with a new leader waits until the consumer has compared its place with the log of this leader. See KafkaConsumer>>#checkPlaces.
+
 - news: signaled when there is something for the user;
 - partitions: the KafkaConsumerPartition objects that I ask for;
 - chunks: the KafkaFetchedRecords that wait for the user, the oldest first;
 - current: the one that the user reads now;
-- busy: the connections with a question on its way.
+- busy: the connections with a question on its way;
+- missing: how many partitions have no place;
+- checkedMetadata: the metadata whose leaders the places were compared with, nil when a place is new.
 "
 Class {
 	#name : 'KafkaFetcher',
@@ -19,7 +23,8 @@ Class {
 		'chunks',
 		'current',
 		'busy',
-		'missing'
+		'missing',
+		'checkedMetadata'
 	],
 	#category : 'Kafka-Consumer',
 	#package : 'Kafka',
@@ -78,13 +83,6 @@ The batches before a damaged one are good. The next answer begins with the damag
 	^ batches
 ]
 
-{ #category : 'private' }
-KafkaFetcher >> countMissing [
-	"Under the guard."
-
-	missing := partitions count: [ :each | each hasPosition not ]
-]
-
 { #category : 'reading' }
 KafkaFetcher >> currentPartition [
 
@@ -108,11 +106,9 @@ KafkaFetcher >> giveUpCurrentBecause: aKafkaError [
 	partition := current partition.
 	current := nil.
 	aKafkaError isOffsetOutOfRange ifTrue: [
-			guard critical: [
-					partition leaveRange.
-					self countMissing ].
+			self leaveRange: partition.
 			^ nil ].
-	self move: partition to: partition position.
+	self restart: partition.
 	aKafkaError copy signal
 ]
 
@@ -126,6 +122,22 @@ KafkaFetcher >> initialize [
 	missing := 0
 ]
 
+{ #category : 'private' }
+KafkaFetcher >> isChecked: aKafkaConsumerPartition [
+	"When not, the consumer does it the next time that the user wants a record."
+
+	^ aKafkaConsumerPartition checkedEpoch isNotNil and: [
+			  (cluster knownMetadata leaderEpochOf: aKafkaConsumerPartition partition in: aKafkaConsumerPartition topic)
+			  = aKafkaConsumerPartition checkedEpoch ]
+]
+
+{ #category : 'testing' }
+KafkaFetcher >> isMissingChecks [
+	"Whether a partition can have a leader whose log was not compared with its place. Asked before each record."
+
+	^ checkedMetadata ~~ cluster knownMetadata
+]
+
 { #category : 'testing' }
 KafkaFetcher >> isMissingPlaces [
 	"Whether the consumer has to find out where to read a partition. Asked before each record, so it is only counted when it can have changed."
@@ -134,12 +146,27 @@ KafkaFetcher >> isMissingPlaces [
 ]
 
 { #category : 'reading' }
-KafkaFetcher >> move: aKafkaConsumerPartition to: anIntegerOrNil [
-	"nil when the consumer has to find the place."
+KafkaFetcher >> leaveRange: aKafkaConsumerPartition [
+	"Its place, and the one that the group knows, are of no use any more."
 
 	guard critical: [
-			aKafkaConsumerPartition moveTo: anIntegerOrNil.
-			self countMissing ].
+			aKafkaConsumerPartition leaveRange.
+			self notePlaces ]
+]
+
+{ #category : 'reading' }
+KafkaFetcher >> move: aKafkaConsumerPartition to: anIntegerOrNil [
+	"nil when the consumer has to find the place. Nobody knows which leader wrote the record before it."
+
+	self move: aKafkaConsumerPartition to: anIntegerOrNil leaderEpoch: -1
+]
+
+{ #category : 'reading' }
+KafkaFetcher >> move: aKafkaConsumerPartition to: anIntegerOrNil leaderEpoch: anotherInteger [
+
+	guard critical: [
+			aKafkaConsumerPartition moveTo: anIntegerOrNil leaderEpoch: anotherInteger.
+			self notePlaces ].
 	wakeup signal
 ]
 
@@ -157,11 +184,29 @@ KafkaFetcher >> nextRecord [
 		self finishCurrent ] repeat
 ]
 
+{ #category : 'reading' }
+KafkaFetcher >> noteChecked: somePartitions in: aKafkaMetadata [
+	"The leaders have the records before these places, so they can be asked for more."
+
+	guard critical: [
+			somePartitions do: [ :each | each checkedEpoch: (aKafkaMetadata leaderEpochOf: each partition in: each topic) ].
+			checkedMetadata := aKafkaMetadata ].
+	wakeup signal
+]
+
 { #category : 'private' }
 KafkaFetcher >> noteError: aKafkaError for: aKafkaConsumerPartition [
 	"I try again until it works."
 
 	
+]
+
+{ #category : 'private' }
+KafkaFetcher >> notePlaces [
+	"Under the guard, after a place has changed."
+
+	missing := partitions count: [ :each | each hasPosition not ].
+	checkedMetadata := nil
 ]
 
 { #category : 'accessing' }
@@ -181,18 +226,29 @@ KafkaFetcher >> partitions: aCollection [
 
 	guard critical: [
 			partitions := aCollection asOrderedCollection.
-			self countMissing ].
+			self notePlaces ].
 	wakeup signal
 ]
 
+{ #category : 'reading' }
+KafkaFetcher >> partitionsToCheckIn: aKafkaMetadata [
+	"Those with a place and with another leader than before."
+
+	^ self partitions select: [ :each |
+			  each hasPosition and: [
+				  (aKafkaMetadata leaderEpochOf: each partition in: each topic)
+					  ifNil: [ false ]
+					  ifNotNil: [ :epoch | epoch ~= each checkedEpoch ] ] ]
+]
+
 { #category : 'private' }
-KafkaFetcher >> questionFor: aKafkaConsumerPartition in: aKafkaMetadata [
+KafkaFetcher >> questionFor: aKafkaConsumerPartition [
+	"Another leader than the one that was checked refuses it."
 
 	^ KafkaFetchRequestPartition new
 		  partition: aKafkaConsumerPartition partition;
 		  fetchOffset: aKafkaConsumerPartition fetchOffset;
-		  currentLeaderEpoch:
-			  ((aKafkaMetadata topicNamed: aKafkaConsumerPartition topic) partitionAt: aKafkaConsumerPartition partition) leaderEpoch;
+		  currentLeaderEpoch: aKafkaConsumerPartition checkedEpoch;
 		  partitionMaxBytes: consumer maximumPartitionBytes;
 		  yourself
 ]
@@ -203,8 +259,7 @@ KafkaFetcher >> requestFor: pairs waiting: aDuration [
 	| topics request metadata |
 	metadata := cluster knownMetadata.
 	topics := OrderedDictionary new.
-	pairs do: [ :each |
-		(topics at: each key topic ifAbsentPut: [ OrderedCollection new ]) add: (self questionFor: each key in: metadata) ].
+	pairs do: [ :each | (topics at: each key topic ifAbsentPut: [ OrderedCollection new ]) add: (self questionFor: each key) ].
 	request := KafkaFetchRequest new.
 	^ request
 		  maxWaitMs: aDuration asMilliSeconds;
@@ -218,6 +273,13 @@ KafkaFetcher >> requestFor: pairs waiting: aDuration [
 							   partitions: each value;
 							   yourself ]);
 		  yourself
+]
+
+{ #category : 'reading' }
+KafkaFetcher >> restart: aKafkaConsumerPartition [
+	"From its place. What was asked for before is dropped."
+
+	self move: aKafkaConsumerPartition to: aKafkaConsumerPartition position leaderEpoch: aKafkaConsumerPartition leaderEpoch
 ]
 
 { #category : 'accessing' }
@@ -325,9 +387,12 @@ KafkaFetcher >> takePartitionsAt: now [
 	(partitions sorted: #servedAt ascending) do: [ :each |
 			(each isFetchableAt: now) ifTrue: [
 					(self connectionFor: each) ifNotNil: [ :connection |
-							(busy includes: connection) ifFalse: [
-									each beginFetch.
-									(ready at: connection ifAbsentPut: [ OrderedCollection new ]) add: each -> each version ] ] ] ].
+							(self isChecked: each)
+								ifFalse: [ news signal ]
+								ifTrue: [
+										(busy includes: connection) ifFalse: [
+												each beginFetch.
+												(ready at: connection ifAbsentPut: [ OrderedCollection new ]) add: each -> each version ] ] ] ] ].
 	busy addAll: ready keys.
 	^ ready
 ]

@@ -2,7 +2,7 @@
 # Starts three brokers of Apache Kafka for a check, in one container of the
 # image apache/kafka. Each is a process of its own, and its process number is in
 # /tmp/broker-1.pid, /tmp/broker-2.pid and /tmp/broker-3.pid, so that a check can
-# kill one.
+# kill one. "/tmp/start-broker.sh 1" starts it again, with the records that it had.
 #
 # The ports on the host must be known before the brokers start. They are read
 # from the file /tmp/ports, and the script waits for it:
@@ -15,8 +15,6 @@ set -e
 echo "Waiting for the ports"
 until [ -s /tmp/ports ]; do sleep 0.1; done
 . /tmp/ports
-
-export KAFKA_HEAP_OPTS="-Xms256m -Xmx512m"
 
 for node in 1 2 3; do
   port=BROKER${node}_PORT
@@ -45,8 +43,19 @@ END
     --config /tmp/server-$node.properties
 done
 
+cat > /tmp/start-broker.sh <<'END'
+#!/bin/bash
+# What the broker says goes to the log of the container, whoever starts it.
+export KAFKA_HEAP_OPTS="-Xms256m -Xmx512m"
+LOG_DIR=/tmp/logs-$1 /opt/kafka/bin/kafka-server-start.sh /tmp/server-$1.properties \
+  > /proc/1/fd/1 2> /proc/1/fd/2 &
+echo $! > /tmp/broker-$1.pid
+END
+chmod +x /tmp/start-broker.sh
+
 for node in 1 2 3; do
-  LOG_DIR=/tmp/logs-$node /opt/kafka/bin/kafka-server-start.sh /tmp/server-$node.properties &
-  echo $! > /tmp/broker-$node.pid
+  /tmp/start-broker.sh $node
 done
-wait
+
+# The container lives until it is removed, also when no broker is left.
+sleep infinity

@@ -53,6 +53,17 @@ KafkaTestBroker >> brokers [
 	^ 1
 ]
 
+{ #category : 'operations' }
+KafkaTestBroker >> containerBeside: anImage [
+	"A container that is not started yet. It reaches me as my own tools do, and waits for commands."
+
+	^ (TCContainer image: anImage)
+		  entrypoint: #( 'sleep' 'infinity' );
+		  command: #(  );
+		  customize: [ :request | (request at: 'HostConfig') at: 'NetworkMode' put: 'container:' , self container id ];
+		  yourself
+]
+
 { #category : 'accessing' }
 KafkaTestBroker >> innerAddress [
 	"For the tools that run in the container."

@@ -52,7 +52,9 @@ not running, a container cannot be downloaded, or the computer is very busy.
 
 These choices are not visible in the code:
 
-- **A consumer without truncation detection.** See [Read records](consumer.md#what-it-does-not-notice).
+- **A log that was cut is noticed before the next question, not in its answer.** The protocol
+  can also say it in the answer to a fetch. The Java client does not use this in its consumer.
+  Like it, this client asks a new leader first (`KafkaConsumer>>checkPlaces`).
 - **Each fetch names all its partitions.** The protocol has sessions that save this. They
   matter with thousands of partitions, and they are one more thing that can be out of step.
 - **LZ4 has its own compressor.** pharo-lz4-tools reads everything, but its compressor makes

@@ -21,6 +21,14 @@ KafkaKilledBrokerTest >> leaders [
 	^ (self administration topicNamed: topic) partitions collect: [ :each | each leader ]
 ]
 
+{ #category : 'running' }
+KafkaKilledBrokerTest >> tearDown [
+	"Other checks need all three."
+
+	self broker startAll.
+	super tearDown
+]
+
 { #category : 'tests' }
 KafkaKilledBrokerTest >> testOneOfThreeIsKilled [
 

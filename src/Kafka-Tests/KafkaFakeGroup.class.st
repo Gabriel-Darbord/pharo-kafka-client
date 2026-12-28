@@ -10,6 +10,7 @@ group assign: { ('fruits' -> 0) }.
 - epochs: from the id of a member to its epoch;
 - told: the ids of the members that know the partitions of now;
 - offsets: what was committed, from a partition to an offset;
+- leaderEpochs: from a partition to the epoch of the leader that wrote the record before that offset;
 - commits: each commit, as an array of the partition, the offset and the epoch of the member;
 - heartbeatRefusal, commitRefusal: blocks that get the request, and answer the code of an error, or nil.
 "
@@ -26,7 +27,8 @@ Class {
 		'offsets',
 		'commits',
 		'heartbeatRefusal',
-		'commitRefusal'
+		'commitRefusal',
+		'leaderEpochs'
 	],
 	#category : 'Kafka-Tests-Consumer',
 	#package : 'Kafka-Tests',
@@ -104,10 +106,12 @@ KafkaFakeGroup >> fetch: aRequest [
 								    KafkaOffsetFetchResponseTopics new
 									    topicId: topic topicId;
 									    partitions: (topic partitionIndexes collect: [ :index |
+													     | place |
+													     place := (self nameOf: topic) -> index.
 													     KafkaOffsetFetchResponsePartitions new
 														     partitionIndex: index;
-														     committedOffset: (offsets at: (self nameOf: topic) -> index ifAbsent: [ -1 ]);
-														     committedLeaderEpoch: -1;
+														     committedOffset: (offsets at: place ifAbsent: [ -1 ]);
+														     committedLeaderEpoch: (leaderEpochs at: place ifAbsent: [ -1 ]);
 														     yourself ]);
 									    yourself ]);
 				   yourself) };
@@ -161,6 +165,7 @@ KafkaFakeGroup >> initialize [
 	epochs := Dictionary new.
 	told := Set new.
 	offsets := Dictionary new.
+	leaderEpochs := Dictionary new.
 	commits := OrderedCollection new.
 	heartbeatRefusal := [ nil ].
 	commitRefusal := [ nil ]
@@ -172,6 +177,7 @@ KafkaFakeGroup >> keep: aCommitPartition of: aString epoch: epoch [
 	| place |
 	place := aString -> aCommitPartition partitionIndex.
 	offsets at: place put: aCommitPartition committedOffset.
+	leaderEpochs at: place put: aCommitPartition committedLeaderEpoch.
 	commits add: {
 			place.
 			aCommitPartition committedOffset.

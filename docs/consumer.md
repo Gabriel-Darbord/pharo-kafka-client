@@ -57,7 +57,8 @@ work.
 A group that is new begins at the first record. This is not what the Java client does: it
 begins at the end, and so it can miss records without a word. `startsAt: #latest` does the
 same, and `startsAt: #error` signals `KafkaNoPlace`. The setting also says what happens when
-the records at the place of the group were deleted since.
+the records at the place of the group were deleted since, and [when a log is
+cut](#when-a-log-is-cut).
 
 ## What counts as read
 
@@ -142,11 +143,38 @@ Set these before the first record:
 
 `keyDecoder:` and `valueDecoder:` take a block that makes an object of the bytes.
 
-## What it does not notice
+## When a log is cut
 
-When a cluster elects a leader that is behind (`unclean.leader.election.enable`), records can
-be gone that the consumer has read, and others take their offsets. The Java client notices
-this. This one does not: it reads on from its offset.
+A cluster can elect a leader that is behind (`unclean.leader.election.enable`). Then the last
+records are gone, also those that the consumer has read, and other records take their offsets.
+The consumer notices this as the Java client does: before it asks a new leader for records, it
+compares the log of this leader with its own place. What happens then is said by `startsAt:`:
+
+| `startsAt:` | The consumer |
+| --- | --- |
+| `#earliest`, `#latest` | goes on at the offset where the log was cut. So it reads the records that are new there |
+| `#error` | signals `KafkaTruncatedLog`. Its `offsets` say for each partition where the log was cut |
+
+After the error the consumer stays at its place, and the error comes again until a `seek` says
+where to go on:
+
+```smalltalk
+strict := KafkaConsumer on: 'localhost:9092' topics: #( 'news' ).
+strict startsAt: #error; seekToBeginning.
+[ strict next ]
+	on: KafkaTruncatedLog
+	do: [ :error |
+		error offsets keysAndValuesDo: [ :place :offset |
+			strict seek: offset partition: place value of: place key ] ].
+strict close.
+```
+
+In rare cases the new leader does not know where the log was cut. Then `#earliest` and
+`#latest` begin as without a place, and the offset in the error is `nil`.
+
+A group keeps with its place what is needed to compare it. So the consumer also notices it when
+nobody read while the log was cut. After a `seek` to an offset there is nothing to compare until
+the next record is read.
 
 ```smalltalk
 consumer close.

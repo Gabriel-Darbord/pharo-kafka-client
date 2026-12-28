@@ -18,6 +18,19 @@ Class {
 	#tag : 'Clients'
 }
 
+{ #category : 'operations' }
+KafkaJavaPrograms >> containerBeside: aKafkaTestBroker [
+	"A running container for the programs that talk to a broker. It has them as /checks/kafkacheck.jar, and the libraries of the broker."
+
+	| result |
+	self run: 'cp /checks/target/kafkacheck.jar /exchange' in: self container.
+	result := aKafkaTestBroker containerBeside: aKafkaTestBroker class image.
+	^ result
+		  copyFile: (self fileNamed: 'kafkacheck.jar') to: '/checks/kafkacheck.jar';
+		  start;
+		  yourself
+]
+
 { #category : 'accessing' }
 KafkaJavaPrograms >> fileNamed: aString [
 	"In the folder that both sides see."

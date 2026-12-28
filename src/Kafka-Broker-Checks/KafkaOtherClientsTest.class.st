@@ -80,17 +80,6 @@ KafkaOtherClientsTest >> assertNoKeysOf: read areFrom: sent [
 						rest next = content ] whileFalse ] ]
 ]
 
-{ #category : 'private - containers' }
-KafkaOtherClientsTest >> besideBroker: anImage [
-	"A container that reaches the broker as localhost:9092, and waits for commands."
-
-	^ (TCContainer image: anImage)
-		  entrypoint: #( 'sleep' 'infinity' );
-		  command: #(  );
-		  customize: [ :request | (request at: 'HostConfig') at: 'NetworkMode' put: 'container:' , self broker container id ];
-		  yourself
-]
-
 { #category : 'accessing' }
 KafkaOtherClientsTest >> codecNames [
 	"Each has the same share of the records."
@@ -186,7 +175,7 @@ KafkaOtherClientsTest >> partitionOf: aLine [
 KafkaOtherClientsTest >> python [
 
 	| container result |
-	container := self besideBroker:
+	container := self broker containerBeside:
 		             'python:3.13.17-slim-trixie@sha256:d98cc29d3266e535dd9da1099688d9cb3ca4753813571e071763d17725460962'.
 	#( 'records.py' 'requirements.txt' ) do: [ :each |
 			container
@@ -261,7 +250,7 @@ KafkaOtherClientsTest >> testPharoReadsWhatJavaWrites [
 	"The console producer reads one record on each line, and sends them in this order. It runs once for each codec. The partition of a key is the one that Pharo chooses."
 
 	| sent container read partitioner |
-	container := self besideBroker: self broker container image.
+	container := self broker containerBeside: self broker container image.
 	sent := self codecNames flatCollect: [ :codec |
 			        | records |
 			        records := (1 to: self numberForEachCodec) collect: [ :each | self randomRecord ].

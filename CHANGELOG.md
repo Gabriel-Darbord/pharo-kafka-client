@@ -7,6 +7,8 @@
   compression with gzip, zstandard, LZ4 and Snappy.
 - Transactions, also with the offsets of a consumer.
 - A consumer that reads from any place, alone or in a group (KIP-848).
+- A consumer notices when a log was cut after an unclean election, and goes on at the cut, or
+  signals `KafkaTruncatedLog` with `startsAt: #error`.
 - TLS, client certificates, and passwords with PLAIN and SCRAM.
 - An administration that lists, creates and deletes topics, and shows how far groups are
   behind.

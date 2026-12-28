@@ -52,7 +52,11 @@ key must be the one that Pharo chooses, and the order in each partition must be 
   restarted twenty times: ten times it is killed, ten times it is told to stop. Each record
   that was confirmed must be on the topic once, and in order. The tools of Java read and count
   them.
-- `KafkaKilledBrokerTest` does it with three brokers. One is killed, and does not come back.
+- `KafkaKilledBrokerTest` does it with three brokers. One is killed, and does not come back
+  while records are written.
+- `KafkaUncleanLeaderTest` has a broker elected that lacks the last ten records, and writes
+  others in their place. Consumers in Pharo and in Java have read them. Both must name the same
+  offset as the place of the cut, and go on with the same record.
 - `KafkaMixedGroupTest` reads one topic with consumers in Pharo and in Java, with the new
   protocol of groups and with the classic one. They come, leave, and are killed. Each record
   must be read. One may be read twice only as [Read records](consumer.md#which-records-can-come-twice)

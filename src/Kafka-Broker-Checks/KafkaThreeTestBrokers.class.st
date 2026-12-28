@@ -1,5 +1,5 @@
 "
-I am three brokers of Apache Kafka in one container, each in a process of its own, for the check that kills one. The script checks/broker/three.sh starts them. I am removed after the tests that need me.
+I am three brokers of Apache Kafka in one container, each in a process of its own, for the checks that kill one. The script checks/broker/three.sh starts them. I am removed after the tests that need me.
 "
 Class {
 	#name : 'KafkaThreeTestBrokers',
@@ -34,8 +34,14 @@ KafkaThreeTestBrokers >> innerAddress [
 ]
 
 { #category : 'operations' }
+KafkaThreeTestBrokers >> isRunning: anInteger [
+
+	^ (self run: ('kill -0 $(cat /tmp/broker-{1}.pid) 2> /dev/null && echo yes || echo no' format: { anInteger })) trimBoth = 'yes'
+]
+
+{ #category : 'operations' }
 KafkaThreeTestBrokers >> kill: anInteger [
-	"The number is that of the broker. It does not come back."
+	"The number is that of the broker. It does not come back by itself."
 
 	self run: ('kill -9 $(cat /tmp/broker-{1}.pid)' format: { anInteger })
 ]
@@ -53,4 +59,21 @@ KafkaThreeTestBrokers >> listeners [
 KafkaThreeTestBrokers >> script [
 
 	^ 'three.sh'
+]
+
+{ #category : 'operations' }
+KafkaThreeTestBrokers >> start: anInteger [
+	"One that was killed, with the records that it had. Answer when it is there."
+
+	| starts |
+	starts := self startsIn: self container.
+	self run: '/tmp/start-broker.sh ' , anInteger asString.
+	self waitUntil: [ (self startsIn: self container) > starts ]
+]
+
+{ #category : 'operations' }
+KafkaThreeTestBrokers >> startAll [
+	"Those that were killed."
+
+	1 to: self brokers do: [ :each | (self isRunning: each) ifFalse: [ self start: each ] ]
 ]
