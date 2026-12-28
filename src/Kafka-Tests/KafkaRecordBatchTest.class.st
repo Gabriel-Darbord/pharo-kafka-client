@@ -96,6 +96,16 @@ KafkaRecordBatchTest >> testBatchesOfTheJavaClient [
 	self assert: exchange lines equals: 24
 ]
 
+{ #category : 'tests' }
+KafkaRecordBatchTest >> testCompressionThatIsNotLoaded [
+
+	self
+		should: [ KafkaCodec signalMissing: 'snappy' ]
+		raise: KafkaNotSupported
+		whoseDescriptionIncludes: 'the group Snappy of BaselineOfKafka'
+		description: 'It names the group to load'
+]
+
 { #category : 'tests - damage' }
 KafkaRecordBatchTest >> testEachFaultIsAnErrorOfMine [
 	"Whatever byte is wrong, with a right checksum."
@@ -267,21 +277,6 @@ KafkaRecordBatchTest >> testSmallPacketWithMuchInside [
 ]
 
 { #category : 'tests' }
-KafkaRecordBatchTest >> testSnappyIsNotSupported [
-
-	| bytes batch |
-	bytes := self batchWith: 'none'.
-	bytes at: 23 put: 2.
-	batch := (KafkaRecordBatch allIn: (self withRightChecksum: bytes)) first.
-	self
-		should: [ batch records ]
-		raise: KafkaNotSupported
-		whoseDescriptionIncludes: 'snappy'
-		description: 'It names the compression'.
-	self should: [ KafkaCodec named: 'snappy' ] raise: KafkaNotSupported
-]
-
-{ #category : 'tests' }
 KafkaRecordBatchTest >> testTimeOfTheBroker [
 
 	| bytes batch |
@@ -290,6 +285,21 @@ KafkaRecordBatchTest >> testTimeOfTheBroker [
 	batch := (KafkaRecordBatch allIn: (self withRightChecksum: bytes)) first.
 	self assert: (batch records collect: [ :each | each timestamp ]) equals: #( 1010 1010 1010 ).
 	self assert: batch records first hasBrokerTime
+]
+
+{ #category : 'tests' }
+KafkaRecordBatchTest >> testUnknownCompression [
+
+	| bytes batch |
+	bytes := self batchWith: 'none'.
+	bytes at: 23 put: 5.
+	batch := (KafkaRecordBatch allIn: (self withRightChecksum: bytes)) first.
+	self
+		should: [ batch records ]
+		raise: KafkaNotSupported
+		whoseDescriptionIncludes: 'number 5'
+		description: 'It names the compression'.
+	self should: [ KafkaCodec named: 'lzma' ] raise: KafkaNotSupported
 ]
 
 { #category : 'tests - damage' }

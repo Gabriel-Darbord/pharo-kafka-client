@@ -36,6 +36,13 @@ KafkaUnpackedBytes class >> signalMoreThan: anInteger [
 		('The records have more than {1} bytes when they are unpacked. See #maximumUnpackedSize:' format: { anInteger })
 ]
 
+{ #category : 'writing' }
+KafkaUnpackedBytes >> checkRoomFor: count [
+	"For a format that says how much comes, before the memory for it is taken."
+
+	stream position + count > maximumSize ifTrue: [ self class signalMoreThan: maximumSize ]
+]
+
 { #category : 'accessing' }
 KafkaUnpackedBytes >> contents [
 
@@ -58,6 +65,6 @@ KafkaUnpackedBytes >> maximumSize: anInteger [
 { #category : 'writing' }
 KafkaUnpackedBytes >> next: count putAll: aByteArray startingAt: start [
 
-	stream position + count > maximumSize ifTrue: [ self class signalMoreThan: maximumSize ].
+	self checkRoomFor: count.
 	stream next: count putAll: aByteArray startingAt: start
 ]

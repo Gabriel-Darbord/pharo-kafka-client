@@ -51,6 +51,13 @@ KafkaAssignment >> commit: someKafkaConsumedOffsets through: aKafkaSender [
 ]
 
 { #category : 'offsets' }
+KafkaAssignment >> commitLast: someKafkaConsumedOffsets [
+	"Before partitions go away. Waits for the confirmation, but not for a topic that was deleted. Only when I keep offsets."
+
+	self shouldNotImplement
+]
+
+{ #category : 'offsets' }
 KafkaAssignment >> commitSoon: someKafkaConsumedOffsets [
 	"Does not wait."
 
@@ -89,6 +96,13 @@ KafkaAssignment >> keepsOffsets [
 	"Whether the broker keeps the place of the consumer."
 
 	self subclassResponsibility
+]
+
+{ #category : 'accessing' }
+KafkaAssignment >> leavesForGood: aBoolean [
+	"Only a lasting member of a group can come back."
+
+	
 ]
 
 { #category : 'running' }

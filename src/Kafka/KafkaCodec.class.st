@@ -5,7 +5,7 @@ I pack the records of a batch. Each subclass is one compression that Apache Kafk
 (KafkaCodec named: 'gzip') pack: #[ 1 1 1 1 1 1 1 1 ]
 ```
 
-A subclass gives its #codecName and its #number on the class side, and #pack: and #unpack:from:to:maximumSize: on the instance side. The classes for 'zstd' and 'lz4' are in packages of their own, because they need a library. There is none for 'snappy' in pure Pharo.
+A subclass gives its #codecName and its #number on the class side, and #pack: and #unpack:from:to:maximumSize: on the instance side. The classes for 'snappy', 'lz4' and 'zstd' are in packages of their own, because they need a library.
 "
 Class {
 	#name : 'KafkaCodec',
@@ -34,12 +34,13 @@ KafkaCodec class >> groups [
 
 	^ {
 		  ('lz4' -> 'LZ4').
+		  ('snappy' -> 'Snappy').
 		  ('zstd' -> 'Zstandard') } asDictionary
 ]
 
 { #category : 'instance creation' }
 KafkaCodec class >> named: aString [
-	"'none', 'gzip', 'zstd' or 'lz4'."
+	"'none', 'gzip', 'snappy', 'lz4' or 'zstd'."
 
 	^ self codecs
 		  detect: [ :each | each codecName = aString ]

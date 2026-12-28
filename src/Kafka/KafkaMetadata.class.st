@@ -64,6 +64,16 @@ KafkaMetadata >> isOlderThan: aDuration [
 ]
 
 { #category : 'accessing' }
+KafkaMetadata >> leaderEpochOf: index in: aTopicName [
+	"nil when there is no leader now, or when I do not know it."
+
+	| topic partition |
+	topic := topics at: aTopicName ifAbsent: [ ^ nil ].
+	partition := topic partitions at: index + 1 ifAbsent: [ ^ nil ].
+	^ partition leader ifNotNil: [ partition leaderEpoch ]
+]
+
+{ #category : 'accessing' }
 KafkaMetadata >> leaderOf: index in: aTopicName [
 	"The KafkaBroker, or nil when it is not known."
 

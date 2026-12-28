@@ -4,10 +4,12 @@ I keep batches of records for a KafkaFakeBroker, for the tests of what reads the
 ```
 topics := KafkaFakeTopics on: broker topics: #( 'fruits' ) partitions: 1.
 topics add: #( 'pear' 'apple' ) to: 'fruits' at: 0.
+topics cut: 'fruits' at: 0 to: 1
 ```
 
-- batches: from a place to associations of an offset and the bytes;
+- batches: from a place to arrays of the first offset, the one after the last, the bytes and the epoch of the leader;
 - starts: the first offset of a place, when old records were deleted;
+- epochs: from a place to the epoch of its leader, when it had more than one;
 - open: from a place and a producer id to the first offset of its transaction;
 - aborted: from a place to arrays of a producer id, the first offset and the last one;
 - refusal: a block that gets the name of a topic and the number of a partition, and answers the code of an error, or nil;
@@ -25,7 +27,8 @@ Class {
 		'open',
 		'aborted',
 		'refusal',
-		'limit'
+		'limit',
+		'epochs'
 	],
 	#category : 'Kafka-Tests-Consumer',
 	#package : 'Kafka-Tests',
@@ -111,9 +114,50 @@ KafkaFakeTopics >> bytesFrom: offset at: aPlace to: end [
 ]
 
 { #category : 'settings' }
+KafkaFakeTopics >> createAgain: aTopicName [
+	"With the same name, another id, no records, and a first leader."
+
+	self delete: aTopicName.
+	broker renewIdOf: aTopicName.
+	guard critical: [ names := names copyWith: aTopicName ]
+]
+
+{ #category : 'leaders' }
+KafkaFakeTopics >> cut: aString at: index to: offset [
+	"As when a broker that was behind becomes the leader. I cut between batches only."
+
+	guard critical: [
+			| place |
+			place := aString -> index.
+			batches at: place put: ((batches at: place) select: [ :each | each second <= offset ]) asOrderedCollection ].
+	self elect: aString at: index
+]
+
+{ #category : 'settings' }
+KafkaFakeTopics >> delete: aTopicName [
+
+	guard critical: [
+			names := names copyWithout: aTopicName.
+			{
+				batches.
+				starts.
+				epochs } do: [ :each | (each keys select: [ :place | place key = aTopicName ]) do: [ :place | each removeKey: place ] ] ]
+]
+
+{ #category : 'settings' }
 KafkaFakeTopics >> deleteBefore: offset in: aString at: index [
 
 	guard critical: [ starts at: aString -> index put: offset ]
+]
+
+{ #category : 'leaders' }
+KafkaFakeTopics >> elect: aString at: index [
+	"Another leader, that has all the records."
+
+	guard critical: [
+			| place |
+			place := aString -> index.
+			epochs at: place put: (self epochOf: place) + 1 ]
 ]
 
 { #category : 'writing' }
@@ -137,7 +181,52 @@ KafkaFakeTopics >> end: producerId commit: isCommit to: aString at: index [
 { #category : 'private' }
 KafkaFakeTopics >> endOf: aPlace [
 
-	^ (batches at: aPlace ifAbsent: [ ^ 0 ]) last second
+	^ (batches at: aPlace ifAbsent: [ #(  ) ]) ifEmpty: [ 0 ] ifNotEmpty: [ :some | some last second ]
+]
+
+{ #category : 'leaders' }
+KafkaFakeTopics >> endOf: epoch at: aPlace [
+	"The last epoch of my batches that is not newer, and where the next one begins."
+
+	| answer known |
+	answer := KafkaOffsetForLeaderEpochResponseEpochEndOffset new.
+	answer partition: aPlace value.
+	epoch > (self epochOf: aPlace) ifTrue: [ ^ answer ].
+	known := batches at: aPlace ifAbsent: [ #(  ) ].
+	^ answer
+		  leaderEpoch: ((known select: [ :each | each fourth <= epoch ]) inject: epoch into: [ :last :each | each fourth ]);
+		  endOffset: (known detect: [ :each | each fourth > epoch ] ifFound: [ :each | each first ] ifNone: [ self endOf: aPlace ]);
+		  yourself
+]
+
+{ #category : 'leaders' }
+KafkaFakeTopics >> endsOf: anOffsetForLeaderEpochRequest [
+
+	| response |
+	response := KafkaOffsetForLeaderEpochResponse new.
+	response topics: (guard critical: [
+				 anOffsetForLeaderEpochRequest topics collect: [ :topic |
+						 KafkaOffsetForLeaderEpochResponseOffsetForLeaderTopicResult new
+							 topic: topic topic;
+							 partitions: (topic partitions collect: [ :each | self endOf: each leaderEpoch at: topic topic -> each partition ]);
+							 yourself ] ]).
+	^ response
+]
+
+{ #category : 'leaders' }
+KafkaFakeTopics >> epochOf: aPlace [
+
+	^ epochs at: aPlace ifAbsent: [ 0 ]
+]
+
+{ #category : 'leaders' }
+KafkaFakeTopics >> fallBehind: aString at: index [
+	"As a broker that does not know the last election yet. After the next #elect:at: it does."
+
+	guard critical: [
+			| place |
+			place := aString -> index.
+			epochs at: place put: (self epochOf: place) - 1 ]
 ]
 
 { #category : 'answering' }
@@ -146,19 +235,32 @@ KafkaFakeTopics >> fetch: aFetchRequest [
 
 	| response |
 	response := KafkaFetchResponse new.
-	response responses: (guard critical: [
-				 aFetchRequest topics collect: [ :topic |
-						 | name |
-						 name := names detect: [ :each | (broker idOf: each) = topic topicId ].
-						 KafkaFetchResponseFetchableTopic new
-							 topic: name;
-							 topicId: topic topicId;
-							 partitions:
-								 (topic partitions collect: [ :each | self partition: each at: name -> each partition level: aFetchRequest isolationLevel ]);
-							 yourself ] ]).
+	response responses:
+		(guard critical: [ aFetchRequest topics collect: [ :topic | self fetch: topic level: aFetchRequest isolationLevel ] ]).
 	(response responses allSatisfy: [ :topic | topic partitions allSatisfy: [ :each | each records isEmpty ] ]) ifTrue: [
 		(aFetchRequest maxWaitMs min: 20) milliSeconds wait ].
 	^ response
+]
+
+{ #category : 'answering' }
+KafkaFakeTopics >> fetch: aFetchTopic level: isolationLevel [
+	"100 says that there is no topic with this id."
+
+	| name |
+	name := names detect: [ :each | (broker idOf: each) = aFetchTopic topicId ] ifNone: [ nil ].
+	^ KafkaFetchResponseFetchableTopic new
+		  topic: (name ifNil: [ '' ]);
+		  topicId: aFetchTopic topicId;
+		  partitions: (aFetchTopic partitions collect: [ :each |
+						   name
+							   ifNil: [
+									   KafkaFetchResponsePartitionData new
+										   partitionIndex: each partition;
+										   errorCode: 100;
+										   records: #[  ];
+										   yourself ]
+							   ifNotNil: [ self partition: each at: name -> each partition level: isolationLevel ] ]);
+		  yourself
 ]
 
 { #category : 'initialization' }
@@ -168,6 +270,7 @@ KafkaFakeTopics >> initialize [
 	guard := Semaphore forMutualExclusion.
 	batches := Dictionary new.
 	starts := Dictionary new.
+	epochs := Dictionary new.
 	open := Dictionary new.
 	aborted := Dictionary new.
 	refusal := [ nil ].
@@ -176,21 +279,29 @@ KafkaFakeTopics >> initialize [
 
 { #category : 'private' }
 KafkaFakeTopics >> keep: aByteArray at: aPlace size: count [
-	"The broker writes the offset into the batch. The checksum does not cover it."
+	"The broker writes the offset and the epoch of its leader into the batch. The checksum does not cover them."
 
 	| start writer |
 	start := self endOf: aPlace.
 	writer := KafkaWriter new.
-	writer int64: start.
+	writer
+		int64: start;
+		int32: (self epochOf: aPlace).
 	aByteArray
 		replaceFrom: 1
 		to: 8
 		with: writer bytes
 		startingAt: 1.
+	aByteArray
+		replaceFrom: 13
+		to: 16
+		with: writer bytes
+		startingAt: 9.
 	(batches at: aPlace ifAbsentPut: [ OrderedCollection new ]) add: {
 			start.
 			(start + count).
-			aByteArray }
+			aByteArray.
+			(self epochOf: aPlace) }
 ]
 
 { #category : 'settings' }
@@ -225,6 +336,22 @@ KafkaFakeTopics >> markerOf: producerId commit: isCommit [
 	^ writer bytes
 ]
 
+{ #category : 'leaders' }
+KafkaFakeTopics >> metadataOf: aMetadataRequest partitions: count [
+	"As from a real broker: all topics, or those with the names or the ids of the request."
+
+	| response asked |
+	asked := aMetadataRequest topics
+		         ifNil: [ names ]
+		         ifNotNil: [ :some |
+		         names select: [ :name | some anySatisfy: [ :each | each name = name or: [ each topicId = (broker idOf: name) ] ] ] ].
+	response := broker metadataOf: asked partitions: count.
+	guard critical: [
+			response topics do: [ :topic |
+				topic partitions do: [ :each | each leaderEpoch: (self epochOf: topic name -> each partitionIndex) ] ] ].
+	^ response
+]
+
 { #category : 'answering' }
 KafkaFakeTopics >> offsetAt: timestamp in: aPlace level: isolationLevel [
 
@@ -248,10 +375,12 @@ KafkaFakeTopics >> offsets: aListOffsetsRequest [
 						 KafkaListOffsetsResponseTopic new
 							 name: topic name;
 							 partitions: (topic partitions collect: [ :each |
+											  | place |
+											  place := topic name -> each partitionIndex.
 											  KafkaListOffsetsResponsePartition new
 												  partitionIndex: each partitionIndex;
-												  offset:
-													  (self offsetAt: each timestamp in: topic name -> each partitionIndex level: aListOffsetsRequest isolationLevel);
+												  offset: (self offsetAt: each timestamp in: place level: aListOffsetsRequest isolationLevel);
+												  leaderEpoch: (self epochOf: place);
 												  yourself ]);
 							 yourself ] ]).
 	^ response
@@ -259,13 +388,17 @@ KafkaFakeTopics >> offsets: aListOffsetsRequest [
 
 { #category : 'answering' }
 KafkaFakeTopics >> partition: aFetchPartition at: aPlace level: isolationLevel [
+	"74 says that there is a newer leader than the client knows."
 
 	| data offset code |
 	offset := aFetchPartition fetchOffset.
 	code := (refusal cull: aPlace key cull: aPlace value) ifNil: [
-			        (offset between: (self startOf: aPlace) and: (self endOf: aPlace))
-				        ifTrue: [ 0 ]
-				        ifFalse: [ 1 ] ].
+			        aFetchPartition currentLeaderEpoch < (self epochOf: aPlace)
+				        ifTrue: [ 74 ]
+				        ifFalse: [
+						        (offset between: (self startOf: aPlace) and: (self endOf: aPlace))
+							        ifTrue: [ 0 ]
+							        ifFalse: [ 1 ] ] ].
 	data := KafkaFetchResponsePartitionData new.
 	data
 		partitionIndex: aPlace value;
@@ -295,11 +428,14 @@ KafkaFakeTopics >> setBroker: aKafkaFakeBroker topics: topicNames partitions: co
 	broker := aKafkaFakeBroker.
 	names := topicNames.
 	broker
-		leadTopics: topicNames partitions: count;
+		on: KafkaMetadataRequest
+		do: [ :request | self metadataOf: request partitions: count ];
 		on: KafkaFetchRequest
 		do: [ :request | self fetch: request ];
 		on: KafkaListOffsetsRequest
-		do: [ :request | self offsets: request ]
+		do: [ :request | self offsets: request ];
+		on: KafkaOffsetForLeaderEpochRequest
+		do: [ :request | self endsOf: request ]
 ]
 
 { #category : 'private' }

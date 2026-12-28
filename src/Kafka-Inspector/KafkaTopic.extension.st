@@ -38,3 +38,23 @@ KafkaTopic >> inspectionRecordsContext: aContext [
 
 	aContext active: administration isNotNil
 ]
+
+{ #category : '*Kafka-Inspector' }
+KafkaTopic >> inspectionSettings: aBuilder [
+
+	<inspectorPresentationOrder: 2 title: 'Settings'>
+	^ aBuilder newTable
+		  beResizable;
+		  addColumn: ((SpStringTableColumn title: 'Name' evaluated: [ :each | each name ]) beSortable; yourself);
+		  addColumn: (SpStringTableColumn title: 'Value' evaluated: [ :each | each value ifNil: [ '' ] ]);
+		  addColumn: ((SpStringTableColumn title: 'From' evaluated: [ :each | each source ]) beSortable; yourself);
+		  items: (self settings values sorted: #name ascending);
+		  yourself
+]
+
+{ #category : '*Kafka-Inspector' }
+KafkaTopic >> inspectionSettingsContext: aContext [
+	"Only an administration can read them."
+
+	aContext active: administration isNotNil
+]

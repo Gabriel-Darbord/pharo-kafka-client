@@ -8,7 +8,7 @@
 | `Kafka-Messages` | one class for each message and each structure in it. It is generated: never change it by hand |
 | `Kafka` | connections, the metadata of a cluster, batches of records, producer, consumer, security, administration |
 | `Kafka-Inspector` | the tabs of the inspector |
-| `Kafka-Zstandard`, `Kafka-LZ4`, `Kafka-TLS` | one option each, which needs another project |
+| `Kafka-Zstandard`, `Kafka-LZ4`, `Kafka-Snappy`, `Kafka-TLS` | one option each, which needs another project |
 | `Kafka-Generator` | reads `protocol/messages` and writes `Kafka-Messages` |
 | `Kafka-Checks` | exchanges files with the Java programs, and measures the speed |
 | `Kafka-Tests`, `Kafka-Inspector-Tests`, `Kafka-Compression-Tests`, `Kafka-Broker-Tests`, `Kafka-Broker-Checks` | see [How it is checked](checks.md) |
@@ -52,9 +52,16 @@ not running, a container cannot be downloaded, or the computer is very busy.
 
 These choices are not visible in the code:
 
-- **A consumer without truncation detection.** See [Read records](consumer.md#what-it-does-not-notice).
+- **A log that was cut is noticed before the next question, not in its answer.** The protocol
+  can also say it in the answer to a fetch. The Java client does not use this in its consumer.
+  Like it, this client asks a new leader first (`KafkaConsumer>>checkPlaces`).
+- **A member that lasts waits for its name after a crash.** The broker refuses the name until
+  the session timeout of the dead member is over. The Java client then fails, and a script has to
+  start it again. This client tries again itself, until `retryTimeout:`.
 - **Each fetch names all its partitions.** The protocol has sessions that save this. They
   matter with thousands of partitions, and they are one more thing that can be out of step.
 - **LZ4 has its own compressor.** pharo-lz4-tools reads everything, but its compressor makes
   some blocks that other programs refuse. `KafkaLZ4Compressor` corrects that. The comment of
   the class says what is wrong.
+- **Snappy has a frame that is only in Kafka.** pharo-compression reads and writes the blocks.
+  `KafkaSnappyCodec` puts them in the frame of the Java client, and its comment describes it.

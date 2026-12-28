@@ -6,6 +6,7 @@ KafkaGroup >> inspectionMembers: aBuilder [
 	<inspectorPresentationOrder: 1 title: 'Members'>
 	^ aBuilder newTable
 		  addColumn: (SpStringTableColumn title: 'Client' evaluated: [ :each | each clientId ]);
+		  addColumn: (SpStringTableColumn title: 'Instance' evaluated: [ :each | each instanceId ifNil: [ '' ] ]);
 		  addColumn: (SpStringTableColumn title: 'Host' evaluated: [ :each | each host ]);
 		  addColumn: (SpStringTableColumn title: 'Partitions' evaluated: [ :each | each partitions size asString ]);
 		  items: self members;

@@ -92,10 +92,14 @@ Set these before the first record:
 | `batchSize:` | 16 KB | a batch of this size goes at once |
 | `bufferSize:` | 32 MB | when so much waits for an answer, `send` waits, and all batches go at once |
 | `deliveryTimeout:` | 2 minutes | after this time a record has failed |
-| `compression:` | `#none` | `#gzip`, `#zstd` or `#lz4` |
+| `compression:` | `#none` | `#gzip`, `#snappy`, `#lz4` or `#zstd` |
 
-The defaults are those of the Java client. `#gzip` needs nothing else. `#zstd` needs the group
-`Zstandard` of the baseline, and `#lz4` the group `LZ4`. Snappy is not there.
+The defaults are those of the Java client. `#gzip` needs nothing else. The others need a
+group of the baseline: `Snappy`, `LZ4` or `Zstandard`. A consumer needs the same group to read
+such records. Without it, the error names the group.
+
+Snappy is written in the frame that the Java client uses. It is read with this frame, and also
+without it, as librdkafka writes it.
 
 ## Transactions
 

@@ -57,6 +57,13 @@ KafkaServerError >> errorCode [
 ]
 
 { #category : 'testing' }
+KafkaServerError >> isInstanceIdTaken [
+	"UNRELEASED_INSTANCE_ID: the coordinator has not heard that the member with this name is gone."
+
+	^ self code = 111
+]
+
+{ #category : 'testing' }
 KafkaServerError >> isMemberEpochStale [
 	"STALE_MEMBER_EPOCH, which old versions of a commit in a transaction call ILLEGAL_GENERATION: the member gets the new epoch with its next sign of life."
 

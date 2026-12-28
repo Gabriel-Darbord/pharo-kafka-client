@@ -57,7 +57,64 @@ work.
 A group that is new begins at the first record. This is not what the Java client does: it
 begins at the end, and so it can miss records without a word. `startsAt: #latest` does the
 same, and `startsAt: #error` signals `KafkaNoPlace`. The setting also says what happens when
-the records at the place of the group were deleted since.
+the records at the place of the group were deleted since, and [when a log is
+cut](#when-a-log-is-cut).
+
+## Topics by pattern
+
+Instead of names, a group can have a pattern. The consumers read all topics whose name fits it,
+also those that are created later:
+
+```smalltalk
+administration createTopic: 'news-sport'; createTopic: 'news-music'.
+producer send: 'goal' to: 'news-sport'; send: 'song' to: 'news-music'; flush.
+reader := KafkaConsumer on: 'localhost:9092' group: 'archive' topicsMatching: 'news-.*'.
+({ reader next. reader next } collect: [ :each | each valueString ]) sorted. "=> #('goal' 'song')"
+reader close.
+```
+
+- The broker compares the pattern, not the client. It is written in the syntax of
+  [RE2](https://github.com/google/re2/wiki/Syntax), and the whole name must fit. A pattern that
+  the broker cannot read is a `KafkaServerError` with the name `'INVALID_REGULAR_EXPRESSION'`.
+- The broker looks for new topics from time to time, so a topic that is created can wait some
+  seconds or minutes for its first reader. A new topic begins as `startsAt:` says it.
+- The topics in which Apache Kafka keeps its own data, such as `__consumer_offsets`, are left
+  out, also with the pattern `'.*'`. To read one, give its name with `topics:`. The broker does
+  not leave them out: it still shares their partitions among the members, and so one member can
+  get more of the other partitions than the next one. A pattern that does not fit these names
+  prevents this, for example `'[^_].*'`.
+- A topic can be deleted while it is read. The consumer goes on with the others. It does not
+  wait to commit its place in the topic that is gone.
+- Only a group can have a pattern. Alone, choose the names with the administration:
+  `administration topics select: [ :each | each name beginsWith: 'news-' ]`.
+
+## Members that last
+
+When a consumer leaves, the others share its partitions, and they share again when it is back.
+For a program that only restarts this is not needed. Give the consumer a name that stays the
+same, and its partitions wait for it. The Java client calls the name `group.instance.id`:
+
+```smalltalk
+consumer close.
+consumer := KafkaConsumer on: 'localhost:9092' group: 'press' topics: #( 'news' ).
+consumer groupInstanceId: 'desk-1'.
+consumer next valueString. "=> '6'"
+consumer close.
+(administration groupNamed: 'press') members size. "=> 1"
+
+consumer := KafkaConsumer on: 'localhost:9092' group: 'press' topics: #( 'news' ).
+consumer groupInstanceId: 'desk-1'.
+consumer next valueString. "=> '7'"
+```
+
+- Say the name before the first record. Each consumer of the group needs a name of its own.
+- After `close`, nobody reads the partitions of this consumer until it is back, or until the
+  session timeout of the group is over. This is 45 seconds, and a setting of the group on the
+  broker: `consumer.session.timeout.ms`.
+- `closeForGood` gives the partitions to the others at once.
+- After a crash, the broker does not know yet that the consumer is gone, and refuses another
+  one with its name. The new consumer tries again until `retryTimeout:` is over. The Java client
+  gives up at once.
 
 ## What counts as read
 
@@ -142,14 +199,45 @@ Set these before the first record:
 
 `keyDecoder:` and `valueDecoder:` take a block that makes an object of the bytes.
 
-## What it does not notice
+## When a log is cut
 
-When a cluster elects a leader that is behind (`unclean.leader.election.enable`), records can
-be gone that the consumer has read, and others take their offsets. The Java client notices
-this. This one does not: it reads on from its offset.
+A cluster can elect a leader that is behind (`unclean.leader.election.enable`). Then the last
+records are gone, also those that the consumer has read, and other records take their offsets.
+The consumer notices this as the Java client does: before it asks a new leader for records, it
+compares the log of this leader with its own place. What happens then is said by `startsAt:`:
+
+| `startsAt:` | The consumer |
+| --- | --- |
+| `#earliest`, `#latest` | goes on at the offset where the log was cut. So it reads the records that are new there |
+| `#error` | signals `KafkaTruncatedLog`. Its `offsets` say for each partition where the log was cut |
+
+After the error the consumer stays at its place, and the error comes again until a `seek` says
+where to go on:
 
 ```smalltalk
-consumer close.
+strict := KafkaConsumer on: 'localhost:9092' topics: #( 'news' ).
+strict startsAt: #error; seekToBeginning.
+[ strict next ]
+	on: KafkaTruncatedLog
+	do: [ :error |
+		error offsets keysAndValuesDo: [ :place :offset |
+			strict seek: offset partition: place value of: place key ] ].
+strict close.
+```
+
+In rare cases the new leader does not know where the log was cut. Then `#earliest` and
+`#latest` begin as without a place, and the offset in the error is `nil`.
+
+A group keeps with its place what is needed to compare it. So the consumer also notices it when
+nobody read while the log was cut. After a `seek` to an offset there is nothing to compare until
+the next record is read.
+
+A broker can be behind the others for a moment, and not know yet the leader that the group has
+read from. Then no log was cut. The consumer waits until the broker knows this leader, and goes
+on at its place.
+
+```smalltalk
+consumer closeForGood.
 producer close.
-administration deleteTopic: 'news'; close.
+administration deleteTopic: 'news'; deleteTopic: 'news-sport'; deleteTopic: 'news-music'; close.
 ```

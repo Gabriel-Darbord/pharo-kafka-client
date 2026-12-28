@@ -33,6 +33,12 @@ The block has ended when I answer, so a lock that it held is free again. A handl
 ]
 
 { #category : 'testing' }
+KafkaError >> isInstanceIdTaken [
+
+	^ false
+]
+
+{ #category : 'testing' }
 KafkaError >> isMemberLost [
 
 	^ false

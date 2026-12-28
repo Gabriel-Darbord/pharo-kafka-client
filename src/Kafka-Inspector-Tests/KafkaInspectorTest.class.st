@@ -96,6 +96,27 @@ KafkaInspectorTest >> testRecordsOfATopic [
 ]
 
 { #category : 'tests' }
+KafkaInspectorTest >> testSettingsOfATopic [
+
+	broker
+		on: KafkaDescribeConfigsRequest
+		do: [
+				KafkaDescribeConfigsResponse new
+					results: { (KafkaDescribeConfigsResponseResult new
+							 configs: (#( #( 'retention.ms' '1000' 1 ) #( 'cleanup.policy' nil 5 ) ) collect: [ :each |
+											  KafkaDescribeConfigsResponseResourceResult new
+												  name: each first;
+												  value: each second;
+												  configSource: each third;
+												  yourself ]);
+							 yourself) };
+					yourself ].
+	self
+		assert: (self cellsOf: ((administration topicNamed: 'fruits') inspectionSettings: self builder))
+		equals: #( #( 'cleanup.policy' '' #default ) #( 'retention.ms' '1000' #topic ) )
+]
+
+{ #category : 'tests' }
 KafkaInspectorTest >> testTopics [
 
 	self assert: (self cellsOf: (administration inspectionTopics: self builder)) equals: #( #( 'fruits' '2' ) )

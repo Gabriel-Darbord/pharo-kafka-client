@@ -18,7 +18,15 @@ Class {
 KafkaConsumedOffsets class >> firstErrorIn: aCommitResponse [
 	"The first code that is not 0, in the answer to a commit with or without a transaction."
 
-	aCommitResponse topics do: [ :topic | topic partitions do: [ :each | each errorCode = 0 ifFalse: [ ^ each errorCode ] ] ].
+	^ self firstErrorIn: aCommitResponse except: #(  )
+]
+
+{ #category : 'accessing' }
+KafkaConsumedOffsets class >> firstErrorIn: aCommitResponse except: codes [
+	"0 when there is no other one than these."
+
+	aCommitResponse topics do: [ :topic |
+		topic partitions do: [ :each | (each errorCode = 0 or: [ codes includes: each errorCode ]) ifFalse: [ ^ each errorCode ] ] ].
 	^ 0
 ]
 
@@ -48,10 +56,27 @@ KafkaConsumedOffsets >> isEmpty [
 ]
 
 { #category : 'accessing' }
+KafkaConsumedOffsets >> leaderEpochAt: aPartition [
+	"-1 when I do not know it."
+
+	^ places at: aPartition ifPresent: [ :each | each value ] ifAbsent: [ -1 ]
+]
+
+{ #category : 'accessing' }
 KafkaConsumedOffsets >> offsetAt: aPartition [
 	"nil when I do not know it."
 
 	^ places at: aPartition ifPresent: [ :each | each key ] ifAbsent: [ nil ]
+]
+
+{ #category : 'converting' }
+KafkaConsumedOffsets >> onlyTopicsIn: aKafkaMetadata [
+
+	| known |
+	known := self class new.
+	places keysAndValuesDo: [ :partition :place |
+		(aKafkaMetadata topics includesKey: partition key) ifTrue: [ known at: partition put: place key leaderEpoch: place value ] ].
+	^ known
 ]
 
 { #category : 'accessing' }

@@ -6,7 +6,7 @@ other side is another program wherever that is possible.
 | Tests | What they need | What they prove |
 | --- | --- | --- |
 | `Kafka-Tests`, `Kafka-Inspector-Tests` | nothing | each part by itself, against a broker that is played in Pharo and can answer wrongly |
-| `Kafka-Compression-Tests` | the library of zstandard | records that are packed with zstandard and LZ4 |
+| `Kafka-Compression-Tests` | the library of zstandard | records that are packed with zstandard, LZ4 and Snappy |
 | `Kafka-Broker-Tests` | Docker | each kind of client with a real broker, TLS, passwords, and the examples of these pages |
 | `Kafka-Broker-Checks` | Docker, and some minutes | the long checks below |
 
@@ -35,9 +35,12 @@ headers, sizes up to 100,000 characters, and values that are `nil`:
 
 | Written by | Read by |
 | --- | --- |
-| Pharo, a quarter with each compression | the console consumer of Java, confluent-kafka for Python (librdkafka), and Pharo |
+| Pharo | the console consumer of Java, confluent-kafka for Python (librdkafka), and Pharo |
 | the console producer of Java | Pharo |
 | confluent-kafka | Pharo |
+
+Each writer uses all five settings of the compression, one after the other: none, gzip,
+zstandard, LZ4 and Snappy. Java puts Snappy in a frame, and librdkafka does not.
 
 Each record must have the same partition, offset, time, key, value and headers for all of
 them. The console producer cannot say where a record went. So there, the partition of each
@@ -49,15 +52,26 @@ key must be the one that Pharo chooses, and the order in each partition must be 
   restarted twenty times: ten times it is killed, ten times it is told to stop. Each record
   that was confirmed must be on the topic once, and in order. The tools of Java read and count
   them.
-- `KafkaKilledBrokerTest` does it with three brokers. One is killed, and does not come back.
+- `KafkaKilledBrokerTest` does it with three brokers. One is killed, and does not come back
+  while records are written.
+- `KafkaUncleanLeaderTest` has a broker elected that lacks the last ten records, and writes
+  others in their place. Consumers in Pharo and in Java have read them. Both must name the same
+  offset as the place of the cut, and go on with the same record.
+- `KafkaPausedBrokerTest` asks an old leader that does not know the new one, because the other
+  brokers are paused. No log was cut, so the consumer must wait and go on at its place.
 - `KafkaMixedGroupTest` reads one topic with consumers in Pharo and in Java, with the new
   protocol of groups and with the classic one. They come, leave, and are killed. Each record
   must be read. One may be read twice only as [Read records](consumer.md#which-records-can-come-twice)
   says it.
+- `KafkaSharedGroupTest` has groups of three consumers: all in Java, or in Pharo and in Java. One
+  that lasts is closed and comes back, or is killed, and must get the same partitions, while the
+  others keep theirs. A group with a pattern must also share the topics that are created later.
+  The mixed group must share the partitions like the group in Java only.
 
 The tests without a broker cover what cannot be made to happen in a real one: an answer that
 is cut short, a wrong checksum at each place, and a length of 2 GB. Each must be an error with
-a clear text, and no memory is taken for a length that the bytes do not have.
+a clear text, and no memory is taken for a length that the bytes do not have. A batch that says
+it is larger than the consumer allows is refused before it is unpacked.
 
 ## Do the tests find a fault?
 

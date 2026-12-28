@@ -19,7 +19,7 @@ I am for one process at a time. #stop and #close may come from another one.
 
 Change these before the first record is read:
 
-- startsAt: where a partition begins without a place: #earliest, #latest, or #error to signal an error;
+- startsAt: where a partition begins without a place: #earliest, #latest, or #error to signal an error. With #error I also signal a KafkaTruncatedLog when a log has lost records that I have read;
 - readsCommitted: whether the records of transactions that are open or were given up are left out;
 - commitsAlone: false when only #commit commits;
 - commitInterval: how often I commit alone;
@@ -35,7 +35,8 @@ My own state:
 - using: taken by the process that reads;
 - incarnation, taken: of the assignment, when I looked at it the last time;
 - record: the one that the block of #do: has now;
-- resolveTime: when I may look for the places of partitions again.
+- comparisons: how often I have compared my places with the log of new leaders;
+- resolveTime: when I may look for the places of partitions again, or compare them with the log of a new leader.
 "
 Class {
 	#name : 'KafkaConsumer',
@@ -68,7 +69,8 @@ Class {
 		'valueDecoder',
 		'assignedBlock',
 		'revokedBlock',
-		'isCollecting'
+		'isCollecting',
+		'comparisons'
 	],
 	#category : 'Kafka-Consumer',
 	#package : 'Kafka',
@@ -81,6 +83,15 @@ KafkaConsumer class >> on: aString group: groupId topics: names [
 
 	^ self new
 		  setCluster: (KafkaCluster on: aString) group: groupId topics: names;
+		  yourself
+]
+
+{ #category : 'instance creation' }
+KafkaConsumer class >> on: aString group: groupId topicsMatching: aPattern [
+	"All topics whose whole name matches, also those that are created later. The broker compares them, so the pattern is a regular expression of RE2, as in 'news-.*'. The topics in which Apache Kafka keeps its own data are left out."
+
+	^ self new
+		  setCluster: (KafkaCluster on: aString) group: groupId topicsMatching: aPattern;
 		  yourself
 ]
 
@@ -105,10 +116,50 @@ KafkaConsumer >> abandon [
 	news signal
 ]
 
+{ #category : 'private' }
+KafkaConsumer >> assignedPartitions [
+	"I may not know my places in them yet, and may not be able to find them."
+
+	self waitUntil: [
+			self lookAtPartitions.
+			taken isNotEmpty ].
+	^ self currentPartitions
+]
+
 { #category : 'accessing' }
 KafkaConsumer >> assignment [
 
 	^ assignment
+]
+
+{ #category : 'private' }
+KafkaConsumer >> checkPlaces [
+	"A broker can become a leader without the last records. Then they are lost, and others get their offsets. So before I ask a new leader for records I compare its log with my place, as the Java client does.
+
+The group can have read from a leader that my metadata do not have yet, because the broker that sent them is behind. Then no log was cut, and the leader that I know cannot compare my place. This is UNKNOWN_LEADER_EPOCH, as a broker would say it: I ask for newer metadata, and the partition waits for them.
+
+While the block of #do: has a record, my place is not up to date. Then I wait."
+
+	record ifNotNil: [ ^ self ].
+	self tryNowOrLater: [
+			| metadata waiting early |
+			metadata := cluster knownMetadata.
+			waiting := fetcher partitionsToCheckIn: metadata.
+			early := waiting select: [ :each | each isNewerThan: metadata ].
+			self checkPlacesOf: (waiting copyWithoutAll: early) in: metadata.
+			early ifNotEmpty: [
+					cluster forgetMetadata.
+					KafkaServerError signalCode: 75 ] ]
+]
+
+{ #category : 'private' }
+KafkaConsumer >> checkPlacesOf: somePartitions in: aKafkaMetadata [
+	"Records that are here already are asked for again, because the new leader may not have them."
+
+	somePartitions ifNotEmpty: [ comparisons := comparisons + 1 ].
+	somePartitions do: [ :each | fetcher restart: each ].
+	self comparePlacesOf: (somePartitions select: [ :each | each knowsLeaderEpoch ]) in: aKafkaMetadata.
+	fetcher noteChecked: somePartitions in: aKafkaMetadata
 ]
 
 { #category : 'closing' }
@@ -125,6 +176,14 @@ KafkaConsumer >> close [
 					assignment stop.
 					fetcher stopBecause: (KafkaClosed new messageText: 'The consumer was closed') ].
 			cluster close ]
+]
+
+{ #category : 'closing' }
+KafkaConsumer >> closeForGood [
+	"As #close. A lasting member also gives up its partitions at once."
+
+	assignment leavesForGood: true.
+	self close
 ]
 
 { #category : 'closing' }
@@ -162,8 +221,11 @@ KafkaConsumer >> commitFromTimeToTime [
 KafkaConsumer >> commitIfPossible [
 	"When it does not work, the records are read again by whoever gets the partition."
 
+	| offsets |
 	isCollecting ifTrue: [ ^ self ].
-	[ self commitOffsets ]
+	offsets := self offsetsToCommit.
+	offsets isEmpty ifTrue: [ ^ self ].
+	[ assignment commitLast: offsets ]
 		on: KafkaError
 		do: [ :error | error return ]
 ]
@@ -204,6 +266,25 @@ KafkaConsumer >> commitsAlone [
 KafkaConsumer >> commitsAlone: aBoolean [
 
 	commitsAlone := aBoolean
+]
+
+{ #category : 'private' }
+KafkaConsumer >> comparePlacesOf: somePartitions in: aKafkaMetadata [
+	"The leader says where the records end that the leader of before wrote. The log was cut when that is before my place, or when it does not know."
+
+	| ends cut |
+	somePartitions ifEmpty: [ ^ self ].
+	ends := self offsetFinder endsOf: (somePartitions
+			         collect: [ :each | each key -> ((aKafkaMetadata leaderEpochOf: each partition in: each topic) -> each leaderEpoch) ]
+			         as: Dictionary).
+	cut := OrderedDictionary new.
+	somePartitions do: [ :each |
+			| end |
+			end := ends at: each key.
+			(end endOffset < 0 or: [ end leaderEpoch < 0 ])
+				ifTrue: [ cut at: each put: nil ]
+				ifFalse: [ end endOffset < each position ifTrue: [ cut at: each put: end ] ] ].
+	cut ifNotEmpty: [ self goBackBefore: cut ]
 ]
 
 { #category : 'private' }
@@ -254,21 +335,15 @@ KafkaConsumer >> dropAll [
 ]
 
 { #category : 'private' }
-KafkaConsumer >> findPlaces [
-	"When a broker does not answer, I try again a little later."
+KafkaConsumer >> endOfPartitions [
 
-	| now |
-	now := Time millisecondClockValue.
-	now < resolveTime ifTrue: [ ^ self ].
-	[
-		self findPlacesOf: (self currentPartitions reject: [ :each | each hasPosition ]).
-		failures := 0 ]
-		on: KafkaError
-		do: [ :error |
-				(error isRetriable or: [ error isMemberLost ]) ifFalse: [ error pass ].
-				error isMetadataStale ifTrue: [ cluster forgetMetadata ].
-				failures := failures + 1.
-				resolveTime := now + (cluster settings retryDelayAfter: failures) ]
+	^ cluster retry: [ self offsetFinder endOf: taken ]
+]
+
+{ #category : 'private' }
+KafkaConsumer >> findPlaces [
+
+	self tryNowOrLater: [ self findPlacesOf: (self currentPartitions reject: [ :each | each hasPosition ]) ]
 ]
 
 { #category : 'private' }
@@ -280,7 +355,8 @@ KafkaConsumer >> findPlacesOf: somePartitions [
 	(somePartitions anySatisfy: [ :each | each isOutOfRange not ]) ifTrue: [
 			committed := assignment committedOffsetsOf: (somePartitions collect: [ :each | each key ]).
 			others := somePartitions select: [ :each | each isOutOfRange or: [ (committed offsetAt: each key) isNil ] ].
-			(somePartitions copyWithoutAll: others) do: [ :each | fetcher move: each to: (committed offsetAt: each key) ] ].
+			(somePartitions copyWithoutAll: others) do: [ :each |
+				fetcher move: each to: (committed offsetAt: each key) leaderEpoch: (committed leaderEpochAt: each key) ] ].
 	others ifNotEmpty: [ self startPartitions: others ]
 ]
 
@@ -295,16 +371,39 @@ KafkaConsumer >> give: aKafkaRecord to: aBlock [
 		          self decode: aKafkaRecord.
 		          aBlock value: aKafkaRecord ] ifCurtailed: [
 			          record := nil.
-			          isClosed ifFalse: [ fetcher move: partition to: aKafkaRecord offset ] ].
+			          isClosed ifFalse: [ fetcher move: partition to: aKafkaRecord offset leaderEpoch: partition leaderEpoch ] ].
 	self countAsRead.
 	^ result
 ]
 
 { #category : 'private' }
+KafkaConsumer >> goBackBefore: cut [
+	"From a partition to where its log was cut, or to nil. As in the Java client, I go on there. Only when nobody knows it I begin where a partition begins without a place."
+
+	startsAt = #error ifTrue: [
+			KafkaTruncatedLog signalFor: (cut collect: [ :end | end ifNotNil: [ end endOffset ] ]).
+			^ self ].
+	cut keysAndValuesDo: [ :partition :end |
+		end
+			ifNil: [ fetcher leaveRange: partition ]
+			ifNotNil: [ fetcher move: partition to: end endOffset leaderEpoch: end leaderEpoch ] ]
+]
+
+{ #category : 'private' }
 KafkaConsumer >> goBackTo: places [
+	"From a partition to its offset and the epoch of its leader."
 
 	isClosed ifTrue: [ ^ self ].
-	places do: [ :each | (self currentPartitions identityIncludes: each key) ifTrue: [ fetcher move: each key to: each value ] ]
+	places do: [ :each |
+			(self currentPartitions identityIncludes: each key) ifTrue: [
+				fetcher move: each key to: each value key leaderEpoch: each value value ] ]
+]
+
+{ #category : 'settings' }
+KafkaConsumer >> groupInstanceId: aString [
+	"Makes me a lasting member of the group. The one with the same name that comes after me gets my partitions back, and the others keep theirs, when it comes before the session timeout of the group is over. Each consumer of the group needs a name of its own."
+
+	assignment instanceId: aString
 ]
 
 { #category : 'initialization' }
@@ -322,6 +421,7 @@ KafkaConsumer >> initialize [
 	isStopping := false.
 	isClosed := false.
 	isCollecting := false.
+	comparisons := 0.
 	startsAt := #earliest.
 	readsCommitted := false.
 	commitsAlone := true.
@@ -367,13 +467,20 @@ KafkaConsumer >> keyDecoder: aBlock [
 { #category : 'private' }
 KafkaConsumer >> look [
 
+	self lookAtPartitions.
+	fetcher isMissingPlaces ifTrue: [ self findPlaces ].
+	fetcher isMissingChecks ifTrue: [ self checkPlaces ].
+	(commitsAlone and: [ Time millisecondClockValue >= commitTime ]) ifTrue: [ self commitFromTimeToTime ]
+]
+
+{ #category : 'private' }
+KafkaConsumer >> lookAtPartitions [
+
 	self start.
 	assignment notePoll.
 	fetcher failure ifNotNil: [ :failure | failure copy signal ].
 	assignment incarnation = incarnation ifFalse: [ self dropAll ].
-	assignment partitions == taken ifFalse: [ self takePartitions: assignment partitions ].
-	fetcher isMissingPlaces ifTrue: [ self findPlaces ].
-	(commitsAlone and: [ Time millisecondClockValue >= commitTime ]) ifTrue: [ self commitFromTimeToTime ]
+	assignment partitions == taken ifFalse: [ self takePartitions: assignment partitions ]
 ]
 
 { #category : 'settings' }
@@ -437,9 +544,10 @@ KafkaConsumer >> minimumBytes: anInteger [
 ]
 
 { #category : 'private' }
-KafkaConsumer >> move: somePartitions to: aDictionary [
+KafkaConsumer >> move: somePartitions to: aDictionary foundBy: aKafkaOffsetFinder [
 
-	somePartitions do: [ :each | fetcher move: each to: (aDictionary at: each key) ]
+	somePartitions do: [ :each |
+		fetcher move: each to: (aDictionary at: each key) leaderEpoch: (aKafkaOffsetFinder leaderEpochOf: each key) ]
 ]
 
 { #category : 'reading' }
@@ -573,11 +681,16 @@ KafkaConsumer >> recordWithin: aDuration [
 
 { #category : 'private' }
 KafkaConsumer >> seek: aBlock [
+	"The block gets a KafkaOffsetFinder and the partitions, and answers their offsets."
 
 	using critical: [
-			| partitions |
-			partitions := self partitions.
-			self move: partitions to: (cluster retry: [ aBlock value: (partitions collect: [ :each | each key ]) ]) ]
+			| partitions finder |
+			partitions := self assignedPartitions.
+			finder := self offsetFinder.
+			self
+				move: partitions
+				to: (cluster retry: [ aBlock value: finder value: (partitions collect: [ :each | each key ]) ])
+				foundBy: finder ]
 ]
 
 { #category : 'moving' }
@@ -585,7 +698,7 @@ KafkaConsumer >> seek: offset partition: index of: aTopicName [
 
 	using critical: [
 			| partition |
-			partition := self partitions detect: [ :each | each partition = index and: [ each topic = aTopicName ] ] ifNone: [
+			partition := self assignedPartitions detect: [ :each | each partition = index and: [ each topic = aTopicName ] ] ifNone: [
 					             KafkaNoPlace signal: ('The consumer does not read {1}-{2} now' format: {
 								              aTopicName.
 								              index }) ].
@@ -596,31 +709,31 @@ KafkaConsumer >> seek: offset partition: index of: aTopicName [
 KafkaConsumer >> seekToBeginning [
 	"In all the partitions that I have now."
 
-	self seek: [ :keys | self offsetFinder beginningOf: keys ]
+	self seek: [ :finder :keys | finder beginningOf: keys ]
 ]
 
 { #category : 'moving' }
 KafkaConsumer >> seekToCommitted [
 	"Back to where the group is, as a new member would begin. For after a transaction that was given up."
 
-	using critical: [ self partitions do: [ :each | fetcher move: each to: nil ] ]
+	using critical: [ self assignedPartitions do: [ :each | fetcher move: each to: nil ] ]
 ]
 
 { #category : 'moving' }
 KafkaConsumer >> seekToEnd [
 	"In all the partitions that I have now."
 
-	self seek: [ :keys | self offsetFinder endOf: keys ]
+	self seek: [ :finder :keys | finder endOf: keys ]
 ]
 
 { #category : 'moving' }
 KafkaConsumer >> seekToLast: count [
 	"So many offsets before the end of each partition that I have now, or to its beginning. There can be fewer records than offsets: a transaction uses some, and a compacted topic has holes."
 
-	self seek: [ :keys |
+	self seek: [ :finder :keys |
 			| beginning |
-			beginning := self offsetFinder beginningOf: keys.
-			(self offsetFinder endOf: keys) associations
+			beginning := finder beginningOf: keys.
+			(finder endOf: keys) associations
 				collect: [ :each | each key -> (each value - count max: (beginning at: each key)) ]
 				as: Dictionary ]
 ]
@@ -629,7 +742,7 @@ KafkaConsumer >> seekToLast: count [
 KafkaConsumer >> seekToTime: aDateAndTime [
 	"To the first record of each partition that is not older, or to the end."
 
-	self seek: [ :keys | self offsetFinder offsetsOf: keys since: aDateAndTime ]
+	self seek: [ :finder :keys | finder offsetsOf: keys since: aDateAndTime ]
 ]
 
 { #category : 'initialization' }
@@ -641,6 +754,13 @@ KafkaConsumer >> setCluster: aKafkaCluster group: groupId topics: names [
 		              pollInterval: 5 minutes;
 		              yourself.
 	fetcher := KafkaFetcher for: self news: news
+]
+
+{ #category : 'initialization' }
+KafkaConsumer >> setCluster: aKafkaCluster group: groupId topicsMatching: aString [
+
+	self setCluster: aKafkaCluster group: groupId topics: #(  ).
+	assignment pattern: aString
 ]
 
 { #category : 'initialization' }
@@ -671,14 +791,18 @@ KafkaConsumer >> start [
 { #category : 'private' }
 KafkaConsumer >> startPartitions: somePartitions [
 
-	| keys |
+	| keys finder |
 	keys := somePartitions collect: [ :each | each key ].
 	startsAt = #error ifTrue: [
 			KafkaNoPlace signal:
 				('There is no place to start at for {1}' format: { (', ' join: (somePartitions collect: [ :each | each placeName ])) }) ].
-	self move: somePartitions to: (startsAt = #earliest
-			 ifTrue: [ self offsetFinder beginningOf: keys ]
-			 ifFalse: [ self offsetFinder endOf: keys ])
+	finder := self offsetFinder.
+	self
+		move: somePartitions
+		to: (startsAt = #earliest
+				 ifTrue: [ finder beginningOf: keys ]
+				 ifFalse: [ finder endOf: keys ])
+		foundBy: finder
 ]
 
 { #category : 'settings' }
@@ -729,13 +853,31 @@ KafkaConsumer >> takeWaitingOn: aStream [
 		do: [ :error | error return ]
 ]
 
+{ #category : 'private' }
+KafkaConsumer >> tryNowOrLater: aBlock [
+	"When a broker does not answer, I try again a little later."
+
+	| now |
+	now := Time millisecondClockValue.
+	now < resolveTime ifTrue: [ ^ self ].
+	[
+		aBlock value.
+		failures := 0 ]
+		on: KafkaError
+		do: [ :error |
+				(error isRetriable or: [ error isMemberLost ]) ifFalse: [ error pass ].
+				error isMetadataStale ifTrue: [ cluster forgetMetadata ].
+				failures := failures + 1.
+				resolveTime := now + (cluster settings retryDelayAfter: failures) ]
+]
+
 { #category : 'reading' }
 KafkaConsumer >> upToEnd [
 	"All the records until the end that the partitions have now. After an error none of them counts as read."
 
 	^ using critical: [
 			  | places |
-			  places := self partitions collect: [ :each | each -> each position ].
+			  places := self partitions collect: [ :each | each -> (each position -> each leaderEpoch) ].
 			  isCollecting := true.
 			  [
 			  Array streamContents: [ :stream |
@@ -745,13 +887,19 @@ KafkaConsumer >> upToEnd [
 
 { #category : 'reading' }
 KafkaConsumer >> upToEndDo: aBlock [
-	"Gives each record to the block until the end that the partitions have now. Does not wait for more."
+	"Gives each record to the block until the end that the partitions have now. Does not wait for more. A new leader may have less of a log than the one of before. Then the end comes earlier."
 
 	using critical: [
-			| end |
+			| end seen |
 			self waitForPartitions.
-			end := cluster retry: [ self offsetFinder endOf: taken ].
-			[ isClosed or: [ self isPast: end ] ] whileFalse: [
+			seen := comparisons.
+			end := self endOfPartitions.
+			[
+				seen = comparisons ifFalse: [
+						seen := comparisons.
+						self endOfPartitions keysAndValuesDo: [ :key :offset |
+							end at: key ifPresent: [ :before | end at: key put: (before min: offset) ] ] ].
+				isClosed or: [ self isPast: end ] ] whileFalse: [
 				(self recordWithin: 100 milliSeconds) ifNotNil: [ :each | self give: each to: aBlock ] ] ]
 ]
 
@@ -766,11 +914,17 @@ KafkaConsumer >> valueDecoder: aBlock [
 KafkaConsumer >> waitForPartitions [
 	"Until I have some, and know my places in them."
 
+	self waitUntil: [
+			self look.
+			taken isNotEmpty and: [ fetcher isMissingPlaces not and: [ record isNotNil or: [ fetcher isMissingChecks not ] ] ] ]
+]
+
+{ #category : 'private' }
+KafkaConsumer >> waitUntil: aBlock [
+
 	| end |
 	end := Time millisecondClockValue + cluster settings retryTimeout asMilliSeconds.
-	[
-		self look.
-		taken isNotEmpty and: [ fetcher isMissingPlaces not ] ] whileFalse: [
+	aBlock whileFalse: [
 			Time millisecondClockValue > end ifTrue: [ KafkaTimeout signal: 'The consumer got no partition' ].
 			news waitTimeoutMilliseconds: 100 ]
 ]

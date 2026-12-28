@@ -1,10 +1,12 @@
 "
-I list, create and delete the topics of a cluster, and look at the groups of its consumers.
+I list, create and delete the topics of a cluster, change their settings and the number of their partitions, and look at the groups of its consumers.
 
 ```
 administration := KafkaAdministration on: 'localhost:9092'.
 administration createTopic: 'greetings' partitions: 3.
 administration topics.
+administration growTopic: 'greetings' to: 5.
+administration changeSettings: { 'retention.ms' -> 3600000 } asDictionary of: 'greetings'.
 (administration groupNamed: 'readers') delay. ""how many records its members still have to read""
 administration close
 ```
@@ -58,6 +60,33 @@ KafkaAdministration >> brokers [
 	"Those that work now."
 
 	^ (self metadataOf: #(  )) brokers values sorted: #id ascending
+]
+
+{ #category : 'private - settings of topics' }
+KafkaAdministration >> changeOf: aString to: anObject [
+	"The operation 0 sets a value, and 1 takes it away."
+
+	^ KafkaIncrementalAlterConfigsRequestAlterableConfig new
+		  name: aString;
+		  configOperation: (anObject ifNil: [ 1 ] ifNotNil: [ 0 ]);
+		  value: (anObject ifNotNil: [ anObject asString ]);
+		  yourself
+]
+
+{ #category : 'settings of topics' }
+KafkaAdministration >> changeSettings: aDictionary of: aTopicName [
+	"From the name of a setting to its value, as in { 'retention.ms' -> 3600000 } asDictionary. With nil, the topic has no value of its own any more. The other settings stay as they are. Either all are changed, or none. Signals INVALID_CONFIG when the brokers do not take one.
+	For a moment, #settingsOf: can still give the old values."
+
+	| result |
+	result := (cluster askAnyBroker: (KafkaIncrementalAlterConfigsRequest new
+			            resources: { (KafkaIncrementalAlterConfigsRequestAlterConfigsResource new
+					             resourceType: self topicType;
+					             resourceName: aTopicName;
+					             configs: (aDictionary associations collect: [ :each | self changeOf: each key to: each value ]);
+					             yourself) };
+			            yourself)) responses first.
+	KafkaServerError signalCode: result errorCode text: result errorMessage
 ]
 
 { #category : 'closing' }
@@ -201,6 +230,24 @@ KafkaAdministration >> groupsOf: aKafkaBroker [
 ]
 
 { #category : 'topics' }
+KafkaAdministration >> growTopic: aString to: partitionCount [
+	"Adds partitions until there are so many. They can not be taken away again. Answers the KafkaTopic, once the new ones can be used. Signals INVALID_PARTITIONS when there are as many already, or more.
+	From then on, a key can belong to another partition than before."
+
+	| result |
+	result := (cluster askAnyBroker: (KafkaCreatePartitionsRequest new
+			            topics: { (KafkaCreatePartitionsRequestTopic new
+					             name: aString;
+					             count: partitionCount;
+					             assignments: nil;
+					             yourself) };
+			            timeoutMs: self milliseconds;
+			            yourself)) results first.
+	KafkaServerError signalCode: result errorCode text: result errorMessage.
+	^ cluster retry: [ self readyTopicNamed: aString with: partitionCount ]
+]
+
+{ #category : 'topics' }
 KafkaAdministration >> lastRecords: count of: aTopicName [
 	"The newest ones, sorted by their time. No group moves on by that."
 
@@ -277,10 +324,37 @@ KafkaAdministration >> readyTopicNamed: aString [
 	^ topic
 ]
 
+{ #category : 'private - topics' }
+KafkaAdministration >> readyTopicNamed: aString with: partitionCount [
+	"As #readyTopicNamed:. A broker can be behind, and not know the new partitions yet."
+
+	| topic |
+	topic := self readyTopicNamed: aString.
+	topic partitions size < partitionCount ifTrue: [ KafkaServerError signalCode: 5 ].
+	^ topic
+]
+
 { #category : 'accessing' }
 KafkaAdministration >> settings [
 
 	^ cluster settings
+]
+
+{ #category : 'settings of topics' }
+KafkaAdministration >> settingsOf: aTopicName [
+	"From the name of a setting to its KafkaTopicSetting, also for those that nobody has changed. Signals UNKNOWN_TOPIC_OR_PARTITION at once when there is no such topic."
+
+	| result |
+	result := (cluster askAnyBroker: (KafkaDescribeConfigsRequest new
+			            resources: { (KafkaDescribeConfigsRequestResource new
+					             resourceType: self topicType;
+					             resourceName: aTopicName;
+					             configurationKeys: nil;
+					             yourself) };
+			            includeDocumentation: true;
+			            yourself)) results first.
+	KafkaServerError signalCode: result errorCode text: result errorMessage.
+	^ result configs collect: [ :each | each name -> (KafkaTopicSetting from: each) ] as: Dictionary
 ]
 
 { #category : 'topics' }
@@ -291,6 +365,13 @@ KafkaAdministration >> topicNamed: aString [
 	topic := (self metadataOf: { aString }) topicNamed: aString.
 	KafkaServerError signalCode: topic errorCode.
 	^ topic
+]
+
+{ #category : 'private - settings of topics' }
+KafkaAdministration >> topicType [
+	"Brokers and groups have settings too. This is how a request says that it is about a topic."
+
+	^ 2
 ]
 
 { #category : 'topics' }

@@ -111,6 +111,21 @@ KafkaClusterTest >> testNewConnectionAfterTheBrokerWentAway [
 	self assert: (cluster topicNamed: 'a') name equals: 'a'
 ]
 
+{ #category : 'tests' }
+KafkaClusterTest >> testNewPartitionsDoNotGoAway [
+	"A broker that is behind does not know them yet. When it does, all are there. A topic that was deleted and made again is another one."
+
+	| known behind |
+	known := KafkaMetadata from: (broker metadataOf: #( 'a' ) partitions: 3) after: KafkaMetadata new.
+	behind := KafkaMetadata from: (broker metadataOf: #( 'a' ) partitions: 1) after: known.
+	self assert: ((behind topicNamed: 'a') partitions collect: [ :each | each index ] as: Array) equals: #( 0 1 2 ).
+	known := KafkaMetadata from: (broker metadataOf: #( 'a' ) partitions: 5) after: behind.
+	self assert: ((known topicNamed: 'a') partitions collect: [ :each | each index ] as: Array) equals: #( 0 1 2 3 4 ).
+	behind := broker metadataOf: #( 'a' ) partitions: 1.
+	behind topics first topicId: UUID new.
+	self assert: ((KafkaMetadata from: behind after: known) topicNamed: 'a') partitions size equals: 1
+]
+
 { #category : 'tests - retrying' }
 KafkaClusterTest >> testNoRetryWhenItCannotHelp [
 

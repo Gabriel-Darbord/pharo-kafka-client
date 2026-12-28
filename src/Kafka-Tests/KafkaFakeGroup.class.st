@@ -10,7 +10,9 @@ group assign: { ('fruits' -> 0) }.
 - epochs: from the id of a member to its epoch;
 - told: the ids of the members that know the partitions of now;
 - offsets: what was committed, from a partition to an offset;
+- leaderEpochs: from a partition to the epoch of the leader that wrote the record before that offset;
 - commits: each commit, as an array of the partition, the offset and the epoch of the member;
+- deleted: the names of the topics that are gone, for which I take no commit;
 - heartbeatRefusal, commitRefusal: blocks that get the request, and answer the code of an error, or nil.
 "
 Class {
@@ -26,7 +28,9 @@ Class {
 		'offsets',
 		'commits',
 		'heartbeatRefusal',
-		'commitRefusal'
+		'commitRefusal',
+		'leaderEpochs',
+		'deleted'
 	],
 	#category : 'Kafka-Tests-Consumer',
 	#package : 'Kafka-Tests',
@@ -63,25 +67,43 @@ KafkaFakeGroup >> assignment [
 ]
 
 { #category : 'answering' }
+KafkaFakeGroup >> codeFor: aRequest [
+	"25 says that I do not know the member, and 113 that it has another epoch."
+
+	| epoch |
+	epoch := epochs at: aRequest memberId ifAbsent: [ ^ 25 ].
+	^ epoch = aRequest generationIdOrMemberEpoch
+		  ifTrue: [ 0 ]
+		  ifFalse: [ 113 ]
+]
+
+{ #category : 'answering' }
 KafkaFakeGroup >> commit: aRequest [
-	"All or nothing. A real coordinator decides for each partition."
+	"All or nothing, except for a topic that is gone. A real coordinator decides for each partition."
 
 	| code |
-	code := (commitRefusal cull: aRequest) ifNil: [
-			        (epochs at: aRequest memberId ifAbsent: [ nil ]) ifNil: [ 25 ] ifNotNil: [ :epoch |
-					        epoch = aRequest generationIdOrMemberEpoch
-						        ifTrue: [ 0 ]
-						        ifFalse: [ 113 ] ] ].
+	code := (commitRefusal cull: aRequest) ifNil: [ self codeFor: aRequest ].
 	^ KafkaOffsetCommitResponse new
-		  topics: (aRequest topics collect: [ :topic |
-						   KafkaOffsetCommitResponseTopic new
-							   topicId: topic topicId;
-							   partitions: (topic partitions collect: [ :each |
-											    code = 0 ifTrue: [ self keep: each of: (self nameOf: topic) epoch: aRequest generationIdOrMemberEpoch ].
-											    KafkaOffsetCommitResponsePartition new
-												    partitionIndex: each partitionIndex;
-												    errorCode: code;
-												    yourself ]);
+		  topics: (aRequest topics collect: [ :topic | self commit: topic of: aRequest code: code ]);
+		  yourself
+]
+
+{ #category : 'answering' }
+KafkaFakeGroup >> commit: aTopic of: aRequest code: anInteger [
+	"100 says that nobody knows the id of the topic."
+
+	| name code |
+	name := self nameOf: aTopic.
+	code := (deleted includes: name)
+		        ifTrue: [ 100 ]
+		        ifFalse: [ anInteger ].
+	^ KafkaOffsetCommitResponseTopic new
+		  topicId: aTopic topicId;
+		  partitions: (aTopic partitions collect: [ :each |
+						   code = 0 ifTrue: [ self keep: each of: name epoch: aRequest generationIdOrMemberEpoch ].
+						   KafkaOffsetCommitResponsePartition new
+							   partitionIndex: each partitionIndex;
+							   errorCode: code;
 							   yourself ]);
 		  yourself
 ]
@@ -90,6 +112,14 @@ KafkaFakeGroup >> commit: aRequest [
 KafkaFakeGroup >> commits [
 
 	^ guard critical: [ commits asArray ]
+]
+
+{ #category : 'settings' }
+KafkaFakeGroup >> delete: aTopicName [
+	"The members lose its partitions."
+
+	guard critical: [ deleted add: aTopicName ].
+	self assign: (assigned reject: [ :each | each key = aTopicName ])
 ]
 
 { #category : 'answering' }
@@ -104,10 +134,12 @@ KafkaFakeGroup >> fetch: aRequest [
 								    KafkaOffsetFetchResponseTopics new
 									    topicId: topic topicId;
 									    partitions: (topic partitionIndexes collect: [ :index |
+													     | place |
+													     place := (self nameOf: topic) -> index.
 													     KafkaOffsetFetchResponsePartitions new
 														     partitionIndex: index;
-														     committedOffset: (offsets at: (self nameOf: topic) -> index ifAbsent: [ -1 ]);
-														     committedLeaderEpoch: -1;
+														     committedOffset: (offsets at: place ifAbsent: [ -1 ]);
+														     committedLeaderEpoch: (leaderEpochs at: place ifAbsent: [ -1 ]);
 														     yourself ]);
 									    yourself ]);
 				   yourself) };
@@ -158,9 +190,11 @@ KafkaFakeGroup >> initialize [
 	super initialize.
 	guard := Semaphore forMutualExclusion.
 	assigned := #(  ).
+	deleted := Set new.
 	epochs := Dictionary new.
 	told := Set new.
 	offsets := Dictionary new.
+	leaderEpochs := Dictionary new.
 	commits := OrderedCollection new.
 	heartbeatRefusal := [ nil ].
 	commitRefusal := [ nil ]
@@ -172,6 +206,7 @@ KafkaFakeGroup >> keep: aCommitPartition of: aString epoch: epoch [
 	| place |
 	place := aString -> aCommitPartition partitionIndex.
 	offsets at: place put: aCommitPartition committedOffset.
+	leaderEpochs at: place put: aCommitPartition committedLeaderEpoch.
 	commits add: {
 			place.
 			aCommitPartition committedOffset.
