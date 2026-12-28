@@ -8,7 +8,7 @@
 | `Kafka-Messages` | one class for each message and each structure in it. It is generated: never change it by hand |
 | `Kafka` | connections, the metadata of a cluster, batches of records, producer, consumer, security, administration |
 | `Kafka-Inspector` | the tabs of the inspector |
-| `Kafka-Zstandard`, `Kafka-LZ4`, `Kafka-TLS` | one option each, which needs another project |
+| `Kafka-Zstandard`, `Kafka-LZ4`, `Kafka-Snappy`, `Kafka-TLS` | one option each, which needs another project |
 | `Kafka-Generator` | reads `protocol/messages` and writes `Kafka-Messages` |
 | `Kafka-Checks` | exchanges files with the Java programs, and measures the speed |
 | `Kafka-Tests`, `Kafka-Inspector-Tests`, `Kafka-Compression-Tests`, `Kafka-Broker-Tests`, `Kafka-Broker-Checks` | see [How it is checked](checks.md) |
@@ -58,3 +58,5 @@ These choices are not visible in the code:
 - **LZ4 has its own compressor.** pharo-lz4-tools reads everything, but its compressor makes
   some blocks that other programs refuse. `KafkaLZ4Compressor` corrects that. The comment of
   the class says what is wrong.
+- **Snappy has a frame that is only in Kafka.** pharo-compression reads and writes the blocks.
+  `KafkaSnappyCodec` puts them in the frame of the Java client, and its comment describes it.

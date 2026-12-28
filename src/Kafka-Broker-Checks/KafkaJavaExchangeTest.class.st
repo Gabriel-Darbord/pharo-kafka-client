@@ -24,6 +24,12 @@ KafkaJavaExchangeTest >> assertPharoReads: aFileName with: anExchange [
 	self assertEmpty: anExchange problems
 ]
 
+{ #category : 'private' }
+KafkaJavaExchangeTest >> codecNames [
+
+	^ #( 'none' 'gzip' 'zstd' 'lz4' 'snappy' )
+]
+
 { #category : 'accessing' }
 KafkaJavaExchangeTest >> defaultTimeLimit [
 
@@ -78,9 +84,11 @@ KafkaJavaExchangeTest >> testRecords [
 	"In batches, with each codec."
 
 	| exchange batches |
-	batches := self numberOfValues * 4.
+	batches := self numberOfValues * self codecNames size.
 	exchange := KafkaRecordExchange new.
-	self programs run: ('records-make /exchange/java-records {1} 1 none gzip zstd lz4' format: { self numberOfValues }).
+	self programs run: ('records-make /exchange/java-records {1} 1 {2}' format: {
+				 self numberOfValues.
+				 (' ' join: self codecNames) }).
 	self assertPharoReads: 'java-records' with: exchange.
 	self assert: exchange lines equals: batches.
 
@@ -88,7 +96,7 @@ KafkaJavaExchangeTest >> testRecords [
 		write: self numberOfValues
 		to: (self programs fileNamed: 'pharo-records')
 		seed: 1
-		codecs: #( 'none' 'gzip' 'zstd' 'lz4' ).
+		codecs: self codecNames.
 	self assert: ((self programs run: 'records-check /exchange/pharo-records') includesSubstring:
 			 ('{1} batches of Pharo were read, 0 are wrong' format: { batches }))
 ]

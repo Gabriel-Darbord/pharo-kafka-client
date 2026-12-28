@@ -91,6 +91,13 @@ KafkaOtherClientsTest >> besideBroker: anImage [
 		  yourself
 ]
 
+{ #category : 'accessing' }
+KafkaOtherClientsTest >> codecNames [
+	"Each has the same share of the records."
+
+	^ #( 'none' 'gzip' 'zstd' 'lz4' 'snappy' )
+]
+
 { #category : 'private - lines' }
 KafkaOtherClientsTest >> consoleLineFor: aRecord [
 	"In the form that the console producer reads."
@@ -151,6 +158,12 @@ KafkaOtherClientsTest >> linesOf: aCommand in: aContainer [
 	result := aContainer run: aCommand.
 	result isSuccess ifFalse: [ self fail: result errorOutput ].
 	^ (result output splitOn: Character lf) allButLast
+]
+
+{ #category : 'accessing' }
+KafkaOtherClientsTest >> numberForEachCodec [
+
+	^ self numberOfRecords // self codecNames size
 ]
 
 { #category : 'accessing' }
@@ -245,24 +258,30 @@ KafkaOtherClientsTest >> testOthersReadWhatPharoWrites [
 
 { #category : 'tests' }
 KafkaOtherClientsTest >> testPharoReadsWhatJavaWrites [
-	"The console producer reads one record on each line, and sends them in this order. The partition of a key is the one that Pharo chooses."
+	"The console producer reads one record on each line, and sends them in this order. It runs once for each codec. The partition of a key is the one that Pharo chooses."
 
 	| sent container read partitioner |
-	sent := (1 to: self numberOfRecords) collect: [ :each | self randomRecord ].
-	container := (self besideBroker: self broker container image)
-		             copy: (String streamContents: [ :stream |
-						              sent do: [ :each |
-									              stream
-										              nextPutAll: (self consoleLineFor: each);
-										              lf ] ])
-		             to: '/tmp/records';
-		             start;
-		             yourself.
-	self
-		linesOf:
-			('/opt/kafka/bin/kafka-console-producer.sh --bootstrap-server localhost:9092 --topic {1} --reader-property parse.key=true --reader-property parse.headers=true --reader-property null.marker=null < /tmp/records'
-				 format: { topic })
-		in: container.
+	container := self besideBroker: self broker container image.
+	sent := self codecNames flatCollect: [ :codec |
+			        | records |
+			        records := (1 to: self numberForEachCodec) collect: [ :each | self randomRecord ].
+			        container
+				        copy: (String streamContents: [ :stream |
+							         records do: [ :each |
+									         stream
+										         nextPutAll: (self consoleLineFor: each);
+										         lf ] ])
+				        to: '/tmp/records-' , codec.
+			        records ].
+	container start.
+	self codecNames do: [ :codec |
+			self
+				linesOf:
+					('/opt/kafka/bin/kafka-console-producer.sh --bootstrap-server localhost:9092 --topic {1} --compression-codec {2} --reader-property parse.key=true --reader-property parse.headers=true --reader-property null.marker=null < /tmp/records-{2}'
+						 format: {
+								 topic.
+								 codec })
+				in: container ].
 	read := self consumer upToEnd.
 	self assert: read size equals: self numberOfRecords.
 	partitioner := KafkaPartitioner new.
@@ -278,9 +297,10 @@ KafkaOtherClientsTest >> testPharoReadsWhatJavaWrites [
 KafkaOtherClientsTest >> testPharoReadsWhatPythonWrites [
 
 	| command lines |
-	command := 'python /checks/records.py write localhost:9092 {1} {2} 92' format: {
+	command := 'python /checks/records.py write localhost:9092 {1} {2} 92 {3}' format: {
 			           topic.
-			           self numberOfRecords }.
+			           self numberForEachCodec.
+			           (' ' join: self codecNames) }.
 	lines := self linesOf: command in: self python.
 	self assert: (self consumer upToEnd collect: [ :each | self pythonLineFor: each ]) equal: lines
 ]
@@ -297,13 +317,13 @@ KafkaOtherClientsTest >> textUpTo: anInteger [
 
 { #category : 'private - records' }
 KafkaOtherClientsTest >> writeRecords [
-	"The records with their place. Each codec has a quarter of them. Some have no headers."
+	"The records with their place. Some have no headers."
 
-	^ #( #none #gzip #zstd #lz4 ) flatCollect: [ :codec |
+	^ self codecNames flatCollect: [ :codec |
 			  | producer deliveries |
 			  producer := self producer.
-			  producer compression: codec.
-			  deliveries := (1 to: self numberOfRecords // 4) collect: [ :each |
+			  producer compression: codec asSymbol.
+			  deliveries := (1 to: self numberForEachCodec) collect: [ :each |
 					                | record |
 					                record := self randomRecord.
 					                (values onceIn: 4) ifTrue: [ record headers: #(  ) ].

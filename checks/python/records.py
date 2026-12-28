@@ -1,11 +1,11 @@
 """The records that a client of librdkafka writes and reads, for a comparison.
 
     python records.py read <brokers> <topic>
-    python records.py write <brokers> <topic> <count> <seed>
+    python records.py write <brokers> <topic> <count> <seed> <codec> ...
 
-Both print one line for each record: its partition, its offset, its time in
-milliseconds, its key, its value and its headers. Keys and values are in base64,
-and a minus stands for null.
+It writes so many records with each codec. Both commands print one line for each
+record: its partition, its offset, its time in milliseconds, its key, its value
+and its headers. Keys and values are in base64, and a minus stands for null.
 """
 
 import base64
@@ -53,8 +53,7 @@ def read(brokers, topic):
     consumer.close()
 
 
-def write(brokers, topic, count, seed):
-    choose = random.Random(seed)
+def write(brokers, topic, count, choose, codec):
     sizes = [10, 10, 10, 100, 100, 1000]
 
     def words(limit):
@@ -69,7 +68,7 @@ def write(brokers, topic, count, seed):
 
         return report
 
-    producer = Producer({"bootstrap.servers": brokers, "enable.idempotence": True, "compression.type": "gzip"})
+    producer = Producer({"bootstrap.servers": brokers, "enable.idempotence": True, "compression.type": codec})
     for _ in range(count):
         key = None if choose.randrange(10) == 0 else words(20).encode()
         value = None if choose.randrange(50) == 0 else words(choose.choice(sizes)).encode()
@@ -94,5 +93,7 @@ if __name__ == "__main__":
     if command == "read":
         read(*arguments)
     else:
-        brokers, topic, count, seed = arguments
-        write(brokers, topic, int(count), int(seed))
+        brokers, topic, count, seed, *codecs = arguments
+        choose = random.Random(int(seed))
+        for codec in codecs:
+            write(brokers, topic, int(count), choose, codec)

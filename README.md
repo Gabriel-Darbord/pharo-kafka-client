@@ -20,8 +20,8 @@ Metacello new
 	load.
 ```
 
-This loads the client and its tabs in the inspector. The groups `TLS`, `Zstandard` and `LZ4`
-add an option each, as in `load: #( 'default' 'TLS' )`.
+This loads the client and its tabs in the inspector. The groups `TLS`, `Zstandard`, `LZ4` and
+`Snappy` add an option each, as in `load: #( 'default' 'TLS' )`.
 
 You need a broker of Apache Kafka 4.0 or later. To try the client, start one with Docker:
 
@@ -62,8 +62,9 @@ Inspect a topic to see its last records:
 ## What it does
 
 - **Producer**: batches by size and time, the same partition for a key as the Java client,
-  headers, gzip, and idempotent writes. A record that is sent again after a failure is
-  written once. Transactions, also with the places of a consumer.
+  headers, and idempotent writes. A record that is sent again after a failure is written
+  once. Transactions, also with the places of a consumer.
+- **Compression**: gzip, and with an option zstandard, LZ4 and Snappy.
 - **Consumer**: alone, from any place, or in a group that shares the partitions. Records are
   read at least once, or only when their transaction is committed.
 - **Security**: TLS, client certificates, and passwords with PLAIN and SCRAM.
@@ -78,8 +79,6 @@ librdkafka. Brokers are killed while records are written.
 ## What it does not do
 
 - It refuses brokers before Apache Kafka 4.0, with an error that names what is missing.
-- It does not read or write records that are packed with Snappy. No library for it works in
-  Pharo without a plugin of the virtual machine. The error says so.
 - It has no client for a schema registry. [Records in Avro](docs/avro.md) shows an example
   without one.
 - It has no Kafka Streams, no Kafka Connect, and no authentication with Kerberos or OAuth.
