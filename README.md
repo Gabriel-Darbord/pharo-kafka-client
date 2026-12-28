@@ -81,8 +81,8 @@ librdkafka. Brokers are killed while records are written.
 ## What it does not do
 
 - It refuses brokers before Apache Kafka 4.0, with an error that names what is missing.
-- It has no client for a schema registry. [Records in Avro](docs/avro.md) shows an example
-  without one.
+- It has no client for a schema registry. pharo-avro has one, and
+  [Records in Avro](docs/avro.md) shows how to use it here.
 - It has no Kafka Streams, no Kafka Connect, and no authentication with Kerberos or OAuth.
 - The administration does not change access rights, nor the settings of brokers.
 
@@ -94,7 +94,7 @@ librdkafka. Brokers are killed while records are written.
 - [Security](docs/security.md): TLS and passwords.
 - [Administration](docs/administration.md): topics, their settings, and groups.
 - [In the image](docs/in-pharo.md): the inspector, blocks and collections, to save and quit.
-- [Records in Avro](docs/avro.md): with pharo-avro.
+- [Records in Avro](docs/avro.md): with pharo-avro and a schema registry.
 - [How it is checked](docs/checks.md): the other clients, the failures, the faults.
 - [Speed and memory](docs/speed.md): next to the Java client.
 - [Development](docs/development.md): the packages, the generated messages, the tests.
