@@ -94,6 +94,6 @@ BaselineOfKafka >> projects: spec [
 		with: [ spec repository: 'github://Gabriel-Darbord/pharo-testcontainers:530715879cad23fa812eff8b59bade5914c63c5e/src' ];
 		baseline: 'Avro' with: [
 			spec
-				repository: 'github://Gabriel-Darbord/pharo-avro:cac41f8a555c6f714dd36cd3d2d71b2cb2d1aff0/src';
+				repository: 'github://Gabriel-Darbord/pharo-avro:3167648285cc862a6dcac53533475690af04d598/src';
 				loads: 'Registry' ]
 ]
